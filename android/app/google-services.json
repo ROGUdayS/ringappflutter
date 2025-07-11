@@ -1,0 +1,46 @@
+{
+  "project_info": {
+    "project_number": "342721222113",
+    "project_id": "smart-ring-app-2025",
+    "storage_bucket": "smart-ring-app-2025.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:342721222113:android:725d65227f5f190f7daea0",
+        "android_client_info": {
+          "package_name": "com.example.ringappflutter"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "342721222113-vs2nlcflh9fgkdq880en1a4c0ala0hjc.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCka7h2CAeE0DHIf5lKc_4DJ-EhMukJTbg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "342721222113-vs2nlcflh9fgkdq880en1a4c0ala0hjc.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "342721222113-019846u52bjeitidlv0qdqbj8hv67qb9.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.example.ringappflutter"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -1,0 +1,91 @@
+---
+description:
+globs:
+alwaysApply: false
+---
+
+@meta
+language: dart
+framework: flutter
+description: AI rules and preferences for a Flutter mobile app using Firebase, Google Sign-In, BLE, and clean architecture.
+
+---
+
+@rules
+
+## State Management
+
+- Use **Riverpod** or **Provider** for managing state.
+- Avoid using `setState` for anything other than trivial UI toggles.
+- Global app state (auth, BLE connection, user data) should live in Providers.
+
+---
+
+## UI + Styling
+
+- Always use `const` constructors wherever possible.
+- Use `Theme.of(context)` and `TextTheme` — avoid hardcoded font sizes/colors.
+- Reuse spacing via constants (e.g., `AppSpacing.medium`) — no magic numbers like `padding: EdgeInsets.all(13.5)`.
+
+---
+
+## Widget Structure
+
+- Follow a **Widget + Controller** or **View + ViewModel** structure.
+- Break up widgets over 100 lines into smaller components.
+- Keep widgets pure — move logic into Providers or Controllers.
+
+---
+
+## Firebase + Auth
+
+- Use `firebase_auth` and `google_sign_in` packages.
+- Auth logic should live inside a dedicated `AuthController` or `AuthService`.
+- Expose `User?` via Provider or a `StreamProvider` for login state.
+
+---
+
+## Bluetooth / BLE
+
+- Use `flutter_reactive_ble` (not `flutter_blue`) for modern BLE handling.
+- BLE logic (scan, connect, read/write) must be isolated in a `BleService` class.
+- Never put Bluetooth logic inside widgets.
+- Always handle platform permission requests separately for Android and iOS.
+- Be Familiar with native platform coding like kotlin and swift
+
+---
+
+## Folder Structure
+
+- `lib/ui` → all UI widgets/screens.
+- `lib/services` → API, Firebase, BLE logic.
+- `lib/providers` → Riverpod providers & business logic.
+- `lib/models` → typed models for responses/entities.
+- `lib/routes` → your route definitions (go_router or auto_route).
+
+---
+
+## Testing
+
+- Use `flutter_test` for widget/unit tests.
+- Prefer test-driven logic in `services/` and `providers/`.
+- Avoid async logic inside `build()` — move it into lifecycle-aware hooks or controllers.
+
+---
+
+## Avoid These
+
+- Don’t use `GestureDetector` instead of buttons unless necessary.
+- Don’t use `!` (null check) without strong reason — prefer safe null-aware code.
+- Don’t use `Navigator.push` manually — use `go_router` or `auto_route`.
+
+---
+
+@context
+
+You are helping develop a mobile app for a **smart ring wearable**:
+
+- It connects over **Bluetooth LE** to read/write health and device data.
+- Users authenticate using **Google Sign-In** via **Firebase**.
+- The app should follow **clean architecture**, **Riverpod state management**, and **modern Flutter best practices**.
+- Prioritize **mobile UX**, **reliability of BLE**, and **UI responsiveness**.
