@@ -74,17 +74,12 @@ class _AuthScreenState extends State<AuthScreen> {
   Widget _buildHeader() {
     return Column(
       children: [
-        // Ring icon
+        // App logo
         Container(
           width: 100,
           height: 100,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFF4ECDC4), Color(0xFF44A08D)],
-            ),
             boxShadow: [
               BoxShadow(
                 color: const Color(0xFF4ECDC4).withOpacity(0.3),
@@ -93,10 +88,13 @@ class _AuthScreenState extends State<AuthScreen> {
               ),
             ],
           ),
-          child: const Icon(
-            Icons.circle_outlined,
-            size: 60,
-            color: Colors.white,
+          child: ClipOval(
+            child: Image.asset(
+              'assets/icons/cyan-green.png',
+              width: 100,
+              height: 100,
+              fit: BoxFit.cover,
+            ),
           ),
         ),
         const SizedBox(height: 20),
@@ -265,7 +263,11 @@ class _AuthScreenState extends State<AuthScreen> {
         onPressed: authProvider.isLoading
             ? null
             : () => _handleGoogleSignIn(authProvider),
-        icon: const Icon(Icons.g_mobiledata, color: Color(0xFF4ECDC4)),
+        icon: const Icon(
+          Icons.g_mobiledata,
+          color: Color(0xFF4ECDC4),
+          size: 32,
+        ),
         label: const Text(
           'Continue with Google',
           style: TextStyle(

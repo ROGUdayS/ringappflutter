@@ -1,4 +1,4 @@
-# SmartRing - Smart Wearable Ring Application
+# LinkHealth - Smart Wearable Ring Application
 
 A Flutter application for managing smart wearable rings with health tracking, authentication, and a modern dashboard interface.
 
@@ -34,7 +34,7 @@ A Flutter application for managing smart wearable rings with health tracking, au
 
 1. Go to [Firebase Console](https://console.firebase.google.com/)
 2. Click "Create a project" or "Add project"
-3. Enter project name: `SmartRing` (or your preferred name)
+3. Enter project name: `LinkHealth` (or your preferred name)
 4. Enable Google Analytics (optional)
 5. Click "Create project"
 
@@ -54,7 +54,7 @@ A Flutter application for managing smart wearable rings with health tracking, au
 3. Go to "APIs & Services" → "OAuth consent screen"
 4. Choose "External" user type
 5. Fill in required information:
-   - App name: `SmartRing`
+   - App name: `LinkHealth`
    - User support email: Your email
    - Developer contact information: Your email
 6. Add scopes: `email`, `profile`
@@ -65,9 +65,9 @@ A Flutter application for managing smart wearable rings with health tracking, au
 1. Go to "APIs & Services" → "Credentials"
 2. Click "Create Credentials" → "OAuth 2.0 Client IDs"
 3. Choose "Android" application type
-4. Package name: `com.example.ringappflutter`
+4. Package name: `com.example.linkhealth`
 5. SHA-1 certificate fingerprint (get from Android Studio)
-6. Repeat for iOS with bundle ID: `com.example.ringappflutter`
+6. Repeat for iOS with bundle ID: `com.example.linkhealth`
 
 ### 3. Android Configuration
 
@@ -86,8 +86,8 @@ keytool -list -v -keystore your-release-key.keystore -alias your-key-alias
 1. In Firebase Console, go to "Project Settings" → "General"
 2. Scroll down to "Your apps" section
 3. Click "Add app" → "Android"
-4. Package name: `com.example.ringappflutter`
-5. App nickname: `SmartRing`
+4. Package name: `com.example.linkhealth`
+5. App nickname: `LinkHealth`
 6. Click "Register app"
 7. Download `google-services.json`
 8. Replace the placeholder file in `android/app/google-services.json`
@@ -110,8 +110,8 @@ keytool -list -v -keystore your-release-key.keystore -alias your-key-alias
 1. In Firebase Console, go to "Project Settings" → "General"
 2. Scroll down to "Your apps" section
 3. Click "Add app" → "iOS"
-4. Bundle ID: `com.example.ringappflutter`
-5. App nickname: `SmartRing`
+4. Bundle ID: `com.example.linkhealth`
+5. App nickname: `LinkHealth`
 6. Click "Register app"
 7. Download `GoogleService-Info.plist`
 8. Replace the placeholder file in `ios/Runner/GoogleService-Info.plist`

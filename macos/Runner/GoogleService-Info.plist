@@ -2,6 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CLIENT_ID</key>
+	<string>342721222113-ucnft9glltudtmffn25bi0hocmblq347.apps.googleusercontent.com</string>
+	<key>REVERSED_CLIENT_ID</key>
+	<string>com.googleusercontent.apps.342721222113-ucnft9glltudtmffn25bi0hocmblq347</string>
+	<key>ANDROID_CLIENT_ID</key>
+	<string>342721222113-3n7aqjsub5qmjmh7ffrjtusant0kk7op.apps.googleusercontent.com</string>
 	<key>API_KEY</key>
 	<string>AIzaSyDTsuKhAN9EH86nElGCuvNxU-GLZNEeCJY</string>
 	<key>GCM_SENDER_ID</key>
@@ -9,7 +15,7 @@
 	<key>PLIST_VERSION</key>
 	<string>1</string>
 	<key>BUNDLE_ID</key>
-	<string>com.example.ringappflutter</string>
+	<string>com.example.linkhealth</string>
 	<key>PROJECT_ID</key>
 	<string>smart-ring-app-2025</string>
 	<key>STORAGE_BUCKET</key>
@@ -25,6 +31,6 @@
 	<key>IS_SIGNIN_ENABLED</key>
 	<true></true>
 	<key>GOOGLE_APP_ID</key>
-	<string>1:342721222113:ios:5a1333ba73f4b0777daea0</string>
+	<string>1:342721222113:ios:7cd055d9536335d07daea0</string>
 </dict>
 </plist>

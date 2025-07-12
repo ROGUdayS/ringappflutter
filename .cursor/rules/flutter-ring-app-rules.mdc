@@ -73,6 +73,16 @@ description: AI rules and preferences for a Flutter mobile app using Firebase, G
 
 ---
 
+## Documentation
+
+- Document all the packages and features in a seperate directory called Documentation/
+- Ex. Authentitication Setup, Bluetooth Setup etc everything needs to be documented in seperate .md file
+- if future changes to already implemented changes is done then store it in the same .md file with iterations new and old start from iteration 0, 1, 2, ...
+- no using emojis in the documentation use technological terms and easier for other developers and application owners to understand.
+- If previously implemented features documentation is missing then prepare documentation along with the next changes
+
+---
+
 ## Avoid These
 
 - Don’t use `GestureDetector` instead of buttons unless necessary.

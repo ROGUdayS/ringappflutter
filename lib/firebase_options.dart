@@ -42,17 +42,17 @@ class DefaultFirebaseOptions {
 
   static const FirebaseOptions web = FirebaseOptions(
     apiKey: 'AIzaSyDofMUCKanpVJimYFr709mXHx9MvRvrTe4',
-    appId: '1:342721222113:web:a6b298c9ff6221927daea0',
+    appId: '1:342721222113:web:873f28a7305450717daea0',
     messagingSenderId: '342721222113',
     projectId: 'smart-ring-app-2025',
     authDomain: 'smart-ring-app-2025.firebaseapp.com',
     storageBucket: 'smart-ring-app-2025.firebasestorage.app',
-    measurementId: 'G-DV8R0VJQZR',
+    measurementId: 'G-4X4Q37PQLM',
   );
 
   static const FirebaseOptions android = FirebaseOptions(
     apiKey: 'AIzaSyCka7h2CAeE0DHIf5lKc_4DJ-EhMukJTbg',
-    appId: '1:342721222113:android:725d65227f5f190f7daea0',
+    appId: '1:342721222113:android:11f56629f05081b47daea0',
     messagingSenderId: '342721222113',
     projectId: 'smart-ring-app-2025',
     storageBucket: 'smart-ring-app-2025.firebasestorage.app',
@@ -60,29 +60,34 @@ class DefaultFirebaseOptions {
 
   static const FirebaseOptions ios = FirebaseOptions(
     apiKey: 'AIzaSyDTsuKhAN9EH86nElGCuvNxU-GLZNEeCJY',
-    appId: '1:342721222113:ios:5a1333ba73f4b0777daea0',
+    appId: '1:342721222113:ios:7cd055d9536335d07daea0',
     messagingSenderId: '342721222113',
     projectId: 'smart-ring-app-2025',
     storageBucket: 'smart-ring-app-2025.firebasestorage.app',
-    iosBundleId: 'com.example.ringappflutter',
+    androidClientId: '342721222113-3n7aqjsub5qmjmh7ffrjtusant0kk7op.apps.googleusercontent.com',
+    iosClientId: '342721222113-ucnft9glltudtmffn25bi0hocmblq347.apps.googleusercontent.com',
+    iosBundleId: 'com.example.linkhealth',
   );
 
   static const FirebaseOptions macos = FirebaseOptions(
     apiKey: 'AIzaSyDTsuKhAN9EH86nElGCuvNxU-GLZNEeCJY',
-    appId: '1:342721222113:ios:5a1333ba73f4b0777daea0',
+    appId: '1:342721222113:ios:7cd055d9536335d07daea0',
     messagingSenderId: '342721222113',
     projectId: 'smart-ring-app-2025',
     storageBucket: 'smart-ring-app-2025.firebasestorage.app',
-    iosBundleId: 'com.example.ringappflutter',
+    androidClientId: '342721222113-3n7aqjsub5qmjmh7ffrjtusant0kk7op.apps.googleusercontent.com',
+    iosClientId: '342721222113-ucnft9glltudtmffn25bi0hocmblq347.apps.googleusercontent.com',
+    iosBundleId: 'com.example.linkhealth',
   );
 
   static const FirebaseOptions windows = FirebaseOptions(
     apiKey: 'AIzaSyDofMUCKanpVJimYFr709mXHx9MvRvrTe4',
-    appId: '1:342721222113:web:0baa46ba7a2452ce7daea0',
+    appId: '1:342721222113:web:fac900e2f00b76307daea0',
     messagingSenderId: '342721222113',
     projectId: 'smart-ring-app-2025',
     authDomain: 'smart-ring-app-2025.firebaseapp.com',
     storageBucket: 'smart-ring-app-2025.firebasestorage.app',
-    measurementId: 'G-SRZ2FH1W3Q',
+    measurementId: 'G-8PY8D9VYPK',
   );
+
 }

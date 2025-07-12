@@ -7,17 +7,17 @@
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:342721222113:android:725d65227f5f190f7daea0",
+        "mobilesdk_app_id": "1:342721222113:android:11f56629f05081b47daea0",
         "android_client_info": {
-          "package_name": "com.example.ringappflutter"
+          "package_name": "com.example.linkhealth"
         }
       },
       "oauth_client": [
         {
-          "client_id": "342721222113-3n7aqjsub5qmjmh7ffrjtusant0kk7op.apps.googleusercontent.com",
+          "client_id": "342721222113-vs2nlcflh9fgkdq880en1a4c0ala0hjc.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
-            "package_name": "com.example.ringappflutter",
+            "package_name": "com.example.linkhealth",
             "certificate_hash": "0eaa3653a3cdc494d817793e2fe9650ace1f7db6"
           }
         },
@@ -42,7 +42,7 @@
               "client_id": "342721222113-019846u52bjeitidlv0qdqbj8hv67qb9.apps.googleusercontent.com",
               "client_type": 2,
               "ios_info": {
-                "bundle_id": "com.example.ringappflutter"
+                "bundle_id": "com.example.linkhealth"
               }
             }
           ]

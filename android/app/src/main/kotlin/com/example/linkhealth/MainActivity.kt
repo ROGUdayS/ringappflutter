@@ -1,4 +1,4 @@
-package com.example.ringappflutter
+package com.example.linkhealth
 
 import io.flutter.embedding.android.FlutterActivity
 

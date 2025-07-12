@@ -30,17 +30,12 @@ class _SplashScreenState extends State<SplashScreen> {
           mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            // Ring icon with animation
+            // App logo with animation
             Container(
               width: 120,
               height: 120,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                gradient: const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [Color(0xFF4ECDC4), Color(0xFF44A08D)],
-                ),
                 boxShadow: [
                   BoxShadow(
                     color: const Color(0xFF4ECDC4).withOpacity(0.3),
@@ -49,16 +44,19 @@ class _SplashScreenState extends State<SplashScreen> {
                   ),
                 ],
               ),
-              child: const Icon(
-                Icons.circle_outlined,
-                size: 80,
-                color: Colors.white,
+              child: ClipOval(
+                child: Image.asset(
+                  'assets/icons/cyan-green.png',
+                  width: 120,
+                  height: 120,
+                  fit: BoxFit.cover,
+                ),
               ),
             ),
             const SizedBox(height: 20),
             // App name
             const Text(
-              'SmartRing',
+              'LinkHealth',
               style: TextStyle(
                 fontSize: 32,
                 fontWeight: FontWeight.bold,

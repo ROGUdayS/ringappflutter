@@ -165,17 +165,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
       child: Column(
         children: [
-          // Ring icon with status
+          // App logo with status
           Container(
             width: 100,
             height: 100,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              gradient: const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [Color(0xFF4ECDC4), Color(0xFF44A08D)],
-              ),
               boxShadow: [
                 BoxShadow(
                   color: const Color(0xFF4ECDC4).withOpacity(0.3),
@@ -184,15 +179,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
               ],
             ),
-            child: const Icon(
-              Icons.circle_outlined,
-              size: 60,
-              color: Colors.white,
+            child: ClipOval(
+              child: Image.asset(
+                'assets/icons/cyan-green.png',
+                width: 100,
+                height: 100,
+                fit: BoxFit.cover,
+              ),
             ),
           ),
           const SizedBox(height: 15),
           const Text(
-            'SmartRing Connected',
+            'LinkHealth Connected',
             style: TextStyle(
               fontSize: 18,
               fontWeight: FontWeight.bold,
@@ -427,7 +425,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Widget _buildSettingsItem(String title, IconData icon, VoidCallback onTap) {
     return ListTile(
-      leading: Icon(icon, color: const Color(0xFF4ECDC4)),
+      leading: title == 'About'
+          ? Container(
+              width: 24,
+              height: 24,
+              child: ClipOval(
+                child: Image.asset(
+                  'assets/icons/cyan-green.png',
+                  width: 24,
+                  height: 24,
+                  fit: BoxFit.cover,
+                ),
+              ),
+            )
+          : Icon(icon, color: const Color(0xFF4ECDC4)),
       title: Text(
         title,
         style: const TextStyle(color: Colors.white, fontSize: 16),
@@ -483,11 +494,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
         selectedItemColor: const Color(0xFF4ECDC4),
         unselectedItemColor: Colors.white.withOpacity(0.5),
         elevation: 0,
-        items: const [
-          BottomNavigationBarItem(icon: Icon(Icons.home), label: 'Home'),
-          BottomNavigationBarItem(icon: Icon(Icons.favorite), label: 'Health'),
+        items: [
+          const BottomNavigationBarItem(icon: Icon(Icons.home), label: 'Home'),
+          const BottomNavigationBarItem(
+            icon: Icon(Icons.favorite),
+            label: 'Health',
+          ),
           BottomNavigationBarItem(
-            icon: Icon(Icons.settings),
+            icon: Container(
+              width: 24,
+              height: 24,
+              child: ClipOval(
+                child: Image.asset(
+                  'assets/icons/cyan-green.png',
+                  width: 24,
+                  height: 24,
+                  fit: BoxFit.cover,
+                ),
+              ),
+            ),
             label: 'Settings',
           ),
         ],
