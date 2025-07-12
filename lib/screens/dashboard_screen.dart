@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
+import '../providers/bluetooth_provider.dart';
 import 'auth_screen.dart';
+import 'connect_modal.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -156,57 +158,128 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _buildRingStatus() {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.05),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0xFF4ECDC4).withOpacity(0.3)),
-      ),
-      child: Column(
-        children: [
-          // App logo with status
-          Container(
-            width: 100,
-            height: 100,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFF4ECDC4).withOpacity(0.3),
-                  blurRadius: 15,
-                  spreadRadius: 3,
-                ),
-              ],
+    return Consumer<BluetoothProvider>(
+      builder: (context, bluetoothProvider, child) {
+        final isConnected = bluetoothProvider.isConnected;
+        final isConnecting = bluetoothProvider.isConnecting;
+        final deviceName =
+            bluetoothProvider.connectedDeviceName ?? 'LinkHealth Ring';
+        final batteryLevel = bluetoothProvider.connectedDeviceBattery;
+        final lastSync = bluetoothProvider.getTimeSinceLastSync();
+
+        return Container(
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: Colors.white.withOpacity(0.05),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: isConnected
+                  ? const Color(0xFF4ECDC4).withOpacity(0.3)
+                  : Colors.white.withOpacity(0.1),
+              width: isConnected ? 2 : 1,
             ),
-            child: ClipOval(
-              child: Image.asset(
-                'assets/icons/cyan-green.png',
+          ),
+          child: Column(
+            children: [
+              // App logo with status
+              Container(
                 width: 100,
                 height: 100,
-                fit: BoxFit.cover,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  boxShadow: [
+                    BoxShadow(
+                      color: isConnected
+                          ? const Color(0xFF4ECDC4).withOpacity(0.3)
+                          : Colors.white.withOpacity(0.1),
+                      blurRadius: 15,
+                      spreadRadius: 3,
+                    ),
+                  ],
+                ),
+                child: ClipOval(
+                  child: Image.asset(
+                    isConnected
+                        ? 'assets/icons/cyan-green.png'
+                        : 'assets/icons/cyan-outlined.png',
+                    width: 100,
+                    height: 100,
+                    fit: BoxFit.cover,
+                  ),
+                ),
               ),
-            ),
+              const SizedBox(height: 15),
+              Text(
+                isConnected ? deviceName : 'LinkHealth Ring',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  color: isConnected ? Colors.white : Colors.white70,
+                ),
+              ),
+              const SizedBox(height: 5),
+              Text(
+                isConnected
+                    ? 'Battery: ${batteryLevel}% • Last sync: $lastSync'
+                    : 'Not connected',
+                style: TextStyle(
+                  fontSize: 14,
+                  color: isConnected
+                      ? Colors.white.withOpacity(0.7)
+                      : Colors.white.withOpacity(0.5),
+                ),
+              ),
+              const SizedBox(height: 15),
+              if (isConnecting) ...[
+                const SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    valueColor: AlwaysStoppedAnimation<Color>(
+                      Color(0xFF4ECDC4),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Connecting...',
+                  style: TextStyle(fontSize: 12, color: Color(0xFF4ECDC4)),
+                ),
+              ] else ...[
+                ElevatedButton.icon(
+                  onPressed: () => showModalBottomSheet(
+                    context: context,
+                    isScrollControlled: true,
+                    backgroundColor: Colors.transparent,
+                    builder: (context) => const ConnectModal(),
+                  ),
+                  icon: Icon(
+                    isConnected ? Icons.bluetooth_connected : Icons.bluetooth,
+                    size: 18,
+                  ),
+                  label: Text(
+                    isConnected ? 'Manage Connection' : 'Connect Ring',
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: isConnected
+                        ? Colors.white.withOpacity(0.1)
+                        : const Color(0xFF4ECDC4),
+                    foregroundColor: isConnected ? Colors.white : Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 10,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(25),
+                    ),
+                  ),
+                ),
+              ],
+            ],
           ),
-          const SizedBox(height: 15),
-          const Text(
-            'LinkHealth Connected',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.bold,
-              color: Colors.white,
-            ),
-          ),
-          const SizedBox(height: 5),
-          Text(
-            'Battery: 85% • Last sync: 2 min ago',
-            style: TextStyle(
-              fontSize: 14,
-              color: Colors.white.withOpacity(0.7),
-            ),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 
