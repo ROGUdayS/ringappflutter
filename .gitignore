@@ -13,6 +13,7 @@
 migrate_working_dir/
 demo-android/
 *.pdf
+Documentation/*.pdf
 
 # IntelliJ related
 *.iml
