@@ -56,6 +56,8 @@ dependencies:
   shared_preferences: ^2.2.3
   http: ^1.2.2
   flutter_launcher_icons: ^0.14.4
+  bluetooth_plugin:
+    path: ./bluetooth_plugin
 
 dev_dependencies:
   flutter_test:

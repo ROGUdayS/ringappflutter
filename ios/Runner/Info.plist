@@ -61,5 +61,11 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>This app uses Bluetooth to connect to NexRing devices for health monitoring and data synchronization.</string>
+	<key>NSBluetoothPeripheralUsageDescription</key>
+	<string>This app uses Bluetooth to connect to NexRing devices for health monitoring and data synchronization.</string>
+	<key>NSBluetoothSupportsPeripheralUsageDescription</key>
+	<true/>
 </dict>
 </plist>

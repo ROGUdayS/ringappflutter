@@ -114,7 +114,7 @@ class BluetoothService {
     // Listen to scan results
     _scanChannel.receiveBroadcastStream().listen((dynamic event) {
       if (event is List) {
-        _discoveredDevices = event
+        List<BluetoothDevice> allDevices = event
             .map((device) {
               // Convert Map<Object?, Object?> to Map<String, dynamic>
               if (device is Map) {
@@ -130,6 +130,9 @@ class BluetoothService {
             .where((device) => device != null)
             .cast<BluetoothDevice>()
             .toList();
+
+        // Apply platform-specific filtering
+        _discoveredDevices = _filterDevicesByPlatform(allDevices);
         _scanResultsController.add(_discoveredDevices);
       }
     });
@@ -185,8 +188,8 @@ class BluetoothService {
         final result = await _channel.invokeMethod('initialize');
         return result ?? false;
       } else if (Platform.isIOS) {
-        // iOS implementation will be UI-only for now
-        return true;
+        final result = await _channel.invokeMethod('initialize');
+        return result ?? false;
       }
       return false;
     } catch (e) {
@@ -202,8 +205,8 @@ class BluetoothService {
         final result = await _channel.invokeMethod('isAvailable');
         return result ?? false;
       } else if (Platform.isIOS) {
-        // iOS implementation will be UI-only for now
-        return false;
+        final result = await _channel.invokeMethod('isAvailable');
+        return result ?? false;
       }
       return false;
     } catch (e) {
@@ -219,8 +222,8 @@ class BluetoothService {
         final result = await _channel.invokeMethod('hasPermissions');
         return result ?? false;
       } else if (Platform.isIOS) {
-        // iOS implementation will be UI-only for now
-        return false;
+        final result = await _channel.invokeMethod('hasPermissions');
+        return result ?? false;
       }
       return false;
     } catch (e) {
@@ -236,8 +239,8 @@ class BluetoothService {
         final result = await _channel.invokeMethod('requestPermissions');
         return result ?? false;
       } else if (Platform.isIOS) {
-        // iOS implementation will be UI-only for now
-        return false;
+        final result = await _channel.invokeMethod('requestPermissions');
+        return result ?? false;
       }
       return false;
     } catch (e) {
@@ -253,8 +256,8 @@ class BluetoothService {
         final result = await _channel.invokeMethod('forceRequestPermissions');
         return result ?? false;
       } else if (Platform.isIOS) {
-        // iOS implementation will be UI-only for now
-        return false;
+        final result = await _channel.invokeMethod('forceRequestPermissions');
+        return result ?? false;
       }
       return false;
     } catch (e) {
@@ -272,11 +275,10 @@ class BluetoothService {
         final result = await _channel.invokeMethod('startScan');
         return result ?? false;
       } else if (Platform.isIOS) {
-        // iOS implementation will be UI-only for now
         _isScanning = true;
-        // Simulate scan results for UI testing
-        _simulateIOSScanResults();
-        return true;
+        _discoveredDevices.clear();
+        final result = await _channel.invokeMethod('startScan');
+        return result ?? false;
       }
       return false;
     } catch (e) {
@@ -294,9 +296,9 @@ class BluetoothService {
         _isScanning = false;
         return result ?? false;
       } else if (Platform.isIOS) {
-        // iOS implementation will be UI-only for now
+        final result = await _channel.invokeMethod('stopScan');
         _isScanning = false;
-        return true;
+        return result ?? false;
       }
       return false;
     } catch (e) {
@@ -315,16 +317,10 @@ class BluetoothService {
         });
         return result ?? false;
       } else if (Platform.isIOS) {
-        // iOS implementation will be UI-only for now
-        _currentConnectionState = ConnectionState.connecting;
-        _connectionStateController.add(_currentConnectionState);
-
-        // Simulate connection for UI testing
-        Future.delayed(const Duration(seconds: 2), () {
-          _currentConnectionState = ConnectionState.connected;
-          _connectionStateController.add(_currentConnectionState);
+        final result = await _channel.invokeMethod('connect', {
+          'deviceId': deviceId,
         });
-        return true;
+        return result ?? false;
       }
       return false;
     } catch (e) {
@@ -340,10 +336,8 @@ class BluetoothService {
         final result = await _channel.invokeMethod('disconnect');
         return result ?? false;
       } else if (Platform.isIOS) {
-        // iOS implementation will be UI-only for now
-        _currentConnectionState = ConnectionState.disconnected;
-        _connectionStateController.add(_currentConnectionState);
-        return true;
+        final result = await _channel.invokeMethod('disconnect');
+        return result ?? false;
       }
       return false;
     } catch (e) {
@@ -359,8 +353,8 @@ class BluetoothService {
         final result = await _channel.invokeMethod('getConnectedDevice');
         return result;
       } else if (Platform.isIOS) {
-        // iOS implementation will be UI-only for now
-        return null;
+        final result = await _channel.invokeMethod('getConnectedDevice');
+        return result;
       }
       return null;
     } catch (e) {
@@ -369,36 +363,18 @@ class BluetoothService {
     }
   }
 
-  /// Simulate iOS scan results for UI testing
-  void _simulateIOSScanResults() {
-    final mockDevices = [
-      BluetoothDevice(
-        id: 'mock-device-1',
-        name: 'LinkHealth Ring',
-        rssi: -45,
-        isConnectable: true,
-      ),
-      BluetoothDevice(
-        id: 'mock-device-2',
-        name: 'NexRing Pro',
-        rssi: -67,
-        isConnectable: true,
-      ),
-      BluetoothDevice(
-        id: 'mock-device-3',
-        name: 'SmartRing X1',
-        rssi: -89,
-        isConnectable: false,
-      ),
-    ];
-
-    _discoveredDevices = mockDevices;
-    _scanResultsController.add(_discoveredDevices);
-
-    // Stop scanning after 3 seconds
-    Future.delayed(const Duration(seconds: 3), () {
-      _isScanning = false;
-    });
+  /// Test method to verify plugin is working
+  Future<String?> testPlugin() async {
+    try {
+      if (Platform.isIOS) {
+        final result = await _channel.invokeMethod('test');
+        return result;
+      }
+      return null;
+    } catch (e) {
+      print('Error testing plugin: $e');
+      return null;
+    }
   }
 
   /// Dispose resources
@@ -406,5 +382,26 @@ class BluetoothService {
     _bluetoothStateController.close();
     _scanResultsController.close();
     _connectionStateController.close();
+  }
+
+  /// Filter devices based on platform-specific requirements
+  List<BluetoothDevice> _filterDevicesByPlatform(
+    List<BluetoothDevice> devices,
+  ) {
+    if (Platform.isAndroid) {
+      // Android: Keep all devices (original behavior)
+      return devices;
+    } else if (Platform.isIOS) {
+      // iOS: Only show SR09_XXXX devices (filter out SR09WC)
+      return devices.where((device) {
+        final name = device.name;
+        if (name.startsWith('SR09_') || name.startsWith('SR09')) {
+          // Exclude SR09WC specifically
+          return name != 'SR09WC';
+        }
+        return false;
+      }).toList();
+    }
+    return devices;
   }
 }

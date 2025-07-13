@@ -12,6 +12,7 @@
 .swiftpm/
 migrate_working_dir/
 demo-android/
+demo-ios/
 *.pdf
 Documentation/*.pdf
 

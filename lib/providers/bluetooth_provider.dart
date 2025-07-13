@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'dart:io';
 import '../services/bluetooth_service.dart';
 
 class BluetoothProvider extends ChangeNotifier {
@@ -36,6 +37,12 @@ class BluetoothProvider extends ChangeNotifier {
   }
 
   Future<void> _initialize() async {
+    // Test plugin first
+    if (Platform.isIOS) {
+      final testResult = await _bluetoothService.testPlugin();
+      print('BluetoothProvider: Plugin test result: $testResult');
+    }
+
     // Listen to Bluetooth state changes
     _bluetoothService.bluetoothStateStream.listen((state) {
       _bluetoothState = state;
@@ -137,6 +144,7 @@ class BluetoothProvider extends ChangeNotifier {
 
     // First check if we already have permissions
     final hasPermissions = await checkPermissionsOnly();
+
     if (!hasPermissions) {
       // Only request permissions when user actually wants to scan
       final permissionsGranted = await checkAndRequestPermissions();

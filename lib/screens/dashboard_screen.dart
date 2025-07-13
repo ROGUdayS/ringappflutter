@@ -491,6 +491,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
           _buildSettingsItem('Privacy', Icons.security, () {}),
           _buildSettingsItem('Help & Support', Icons.help, () {}),
           _buildSettingsItem('About', Icons.info, () {}),
+          _buildSettingsItem('Debug Bluetooth', Icons.bluetooth, () async {
+            final bluetoothProvider = context.read<BluetoothProvider>();
+            final result = await bluetoothProvider.bluetoothService
+                .testPlugin();
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text('Plugin test result: $result'),
+                  backgroundColor: result != null ? Colors.green : Colors.red,
+                ),
+              );
+            }
+          }),
         ],
       ),
     );

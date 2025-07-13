@@ -1,5 +1,5 @@
-import Flutter
 import UIKit
+import Flutter
 import FirebaseCore
 
 @main
@@ -10,6 +10,7 @@ import FirebaseCore
   ) -> Bool {
     FirebaseApp.configure()
     GeneratedPluginRegistrant.register(with: self)
+    
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 }
