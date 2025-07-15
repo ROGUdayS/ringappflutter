@@ -90,6 +90,7 @@ flutter:
     - assets/images/
     - assets/animations/
     - assets/icons/cyan-green.png
+    - assets/icons/cyan-outlined.png
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images
