@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'dart:io';
+import 'dart:async';
 import '../services/bluetooth_service.dart';
 
 class BluetoothProvider extends ChangeNotifier {
@@ -21,6 +22,13 @@ class BluetoothProvider extends ChangeNotifier {
   int? _deviceChargingMode;
   int? _deviceBatteryState;
 
+  // Foreground service integration
+  bool _isForegroundServiceRunning = false;
+  String? _serviceConnectionState;
+  String? _serviceConnectedDevice;
+  Map<String, dynamic>? _backgroundHealthData;
+  Map<String, dynamic>? _backgroundSleepData;
+
   // Getters
   BluetoothState get bluetoothState => _bluetoothState;
   ConnectionState get connectionState => _connectionState;
@@ -41,6 +49,13 @@ class BluetoothProvider extends ChangeNotifier {
   int? get deviceBatteryState => _deviceBatteryState;
   BluetoothService get bluetoothService =>
       _bluetoothService; // Expose for testing
+
+  // Foreground service getters
+  bool get isForegroundServiceRunning => _isForegroundServiceRunning;
+  String? get serviceConnectionState => _serviceConnectionState;
+  String? get serviceConnectedDevice => _serviceConnectedDevice;
+  Map<String, dynamic>? get backgroundHealthData => _backgroundHealthData;
+  Map<String, dynamic>? get backgroundSleepData => _backgroundSleepData;
 
   BluetoothProvider() {
     _initialize();
@@ -80,6 +95,14 @@ class BluetoothProvider extends ChangeNotifier {
     // Only check if permissions are already granted, don't request them
     if (_isInitialized) {
       await checkPermissionsOnly();
+    }
+
+    // Check foreground service status on Android
+    if (Platform.isAndroid) {
+      await checkForegroundServiceStatus();
+
+      // Set up periodic background data refresh
+      _setupBackgroundDataRefresh();
     }
 
     notifyListeners();
@@ -204,26 +227,88 @@ class BluetoothProvider extends ChangeNotifier {
     return success;
   }
 
-  /// Connect to a specific device
-  Future<bool> connectToDevice(BluetoothDevice device) async {
+  /// Connect to a device with background service option
+  Future<bool> connect(
+    String deviceId, {
+    bool useBackgroundService = false,
+  }) async {
     if (!_isInitialized) {
       return false;
     }
 
-    final success = await _bluetoothService.connect(device.id);
-    if (success) {
-      _connectedDeviceId = device.id;
-      _connectedDeviceName = device.name;
+    // First check if we already have permissions
+    final hasPermissions = await checkPermissionsOnly();
 
-      print(
-        'BluetoothProvider: Connected to device: ${device.name} (${device.id})',
-      );
-
-      // Wait a bit for the connection to stabilize, then get device info
-      await Future.delayed(const Duration(seconds: 2));
-      await refreshConnectedDeviceInfo();
+    if (!hasPermissions) {
+      // Only request permissions when user actually wants to connect
+      final permissionsGranted = await checkAndRequestPermissions();
+      if (!permissionsGranted) {
+        return false;
+      }
     }
-    return success;
+
+    _connectionState = ConnectionState.connecting;
+    notifyListeners();
+
+    try {
+      bool success;
+
+      if (useBackgroundService && Platform.isAndroid) {
+        // Use the foreground service for background connections
+        print('BluetoothProvider: Connecting via background service...');
+        success = await _bluetoothService.connectViaService(deviceId);
+
+        if (success) {
+          // Start the foreground service if not already running
+          final isServiceRunning = await _bluetoothService
+              .isForegroundServiceRunning();
+          if (!isServiceRunning) {
+            await _bluetoothService.startForegroundService();
+          }
+
+          // Update service state
+          _isForegroundServiceRunning = true;
+          _serviceConnectedDevice = deviceId;
+          _serviceConnectionState = 'connected';
+        }
+      } else {
+        // Use regular plugin connection
+        print('BluetoothProvider: Connecting via regular plugin...');
+        success = await _bluetoothService.connect(deviceId);
+      }
+
+      if (success) {
+        _connectedDeviceId = deviceId;
+        _connectedDeviceName = _discoveredDevices
+            .firstWhere(
+              (device) => device.id == deviceId,
+              orElse: () => BluetoothDevice(
+                id: deviceId,
+                name: 'Unknown Device',
+                rssi: -100,
+                isConnectable: true,
+              ),
+            )
+            .name;
+
+        // Wait a bit for the connection to stabilize
+        await Future.delayed(Duration(seconds: 2));
+
+        // Try to get device info
+        await refreshConnectedDeviceInfo();
+
+        return true;
+      } else {
+        _connectionState = ConnectionState.disconnected;
+        notifyListeners();
+        return false;
+      }
+    } catch (e) {
+      print('BluetoothProvider: Error connecting to device: $e');
+      _connectionState = ConnectionState.disconnected;
+      notifyListeners();
+      return false;
+    }
   }
 
   /// Disconnect from the current device
@@ -257,37 +342,60 @@ class BluetoothProvider extends ChangeNotifier {
     return await _bluetoothService.isAutoReconnectEnabled();
   }
 
-  /// Get the current connected device information
+  /// Refresh connected device info
   Future<void> refreshConnectedDeviceInfo() async {
-    if (!_isInitialized || !isConnected) {
+    if (!_isInitialized || _connectionState != ConnectionState.connected) {
       print(
         'BluetoothProvider: Cannot refresh device info - not initialized or not connected',
       );
       return;
     }
 
-    print('BluetoothProvider: Refreshing connected device info...');
-    final deviceInfo = await _bluetoothService.getConnectedDevice();
-    print('BluetoothProvider: Received device info: $deviceInfo');
+    print('BluetoothProvider: Starting device info refresh...');
 
-    if (deviceInfo != null) {
-      // Update device information with the data from native side
-      _connectedDeviceBattery = deviceInfo['battery'] ?? 0;
-      _deviceBatteryState = deviceInfo['batteryState'];
-      _deviceFirmwareVersion = deviceInfo['firmwareVersion'];
-      _deviceSize = deviceInfo['deviceSize'];
-      _deviceColor = deviceInfo['deviceColor'];
-      _deviceChargingMode = deviceInfo['chargingMode'];
-      _lastSyncTime = DateTime.now();
+    try {
+      // First try to get device info from the regular plugin
+      final deviceInfo = await _bluetoothService.getConnectedDevice();
+      if (deviceInfo != null) {
+        print('BluetoothProvider: Received device info: $deviceInfo');
+        _updateDeviceInfo(deviceInfo);
+        return;
+      }
 
-      print(
-        'BluetoothProvider: Updated device info - Battery: $_connectedDeviceBattery%, Firmware: $_deviceFirmwareVersion, Size: $_deviceSize, Color: $_deviceColor',
-      );
+      // If that fails, try refreshing device info
+      await _bluetoothService.refreshDeviceInfo();
 
-      notifyListeners();
-    } else {
-      print('BluetoothProvider: No device info received from native side');
+      // Wait a bit and try again
+      await Future.delayed(Duration(seconds: 3));
+
+      final refreshedInfo = await _bluetoothService.getConnectedDevice();
+      if (refreshedInfo != null) {
+        print(
+          'BluetoothProvider: Received refreshed device info: $refreshedInfo',
+        );
+        _updateDeviceInfo(refreshedInfo);
+      } else {
+        print('BluetoothProvider: Failed to get device info after refresh');
+      }
+    } catch (e) {
+      print('BluetoothProvider: Error refreshing device info: $e');
     }
+  }
+
+  void _updateDeviceInfo(Map<String, dynamic> deviceInfo) {
+    _connectedDeviceBattery = deviceInfo['battery'] ?? 0;
+    _deviceBatteryState = deviceInfo['batteryState'];
+    _deviceFirmwareVersion = deviceInfo['firmwareVersion'];
+    _deviceSize = deviceInfo['deviceSize'];
+    _deviceColor = deviceInfo['deviceColor'];
+    _deviceChargingMode = deviceInfo['chargingMode'];
+    _lastSyncTime = DateTime.now();
+
+    print(
+      'BluetoothProvider: Updated device info - Battery: $_connectedDeviceBattery%, Firmware: $_deviceFirmwareVersion, Size: $_deviceSize, Color: $_deviceColor',
+    );
+    print('BluetoothProvider: Device info refresh completed');
+    notifyListeners();
   }
 
   /// Clear discovered devices
@@ -451,6 +559,145 @@ class BluetoothProvider extends ChangeNotifier {
       return false;
     }
     return await _bluetoothService.stopForegroundService();
+  }
+
+  /// Check foreground service status
+  Future<void> checkForegroundServiceStatus() async {
+    if (!_isInitialized || !Platform.isAndroid) {
+      return;
+    }
+
+    try {
+      _isForegroundServiceRunning = await _bluetoothService
+          .isForegroundServiceRunning();
+      _serviceConnectionState = await _bluetoothService
+          .getServiceConnectionState();
+      _serviceConnectedDevice = await _bluetoothService
+          .getServiceConnectedDevice();
+
+      // If service is running and connected, sync with service state
+      if (_isForegroundServiceRunning &&
+          _serviceConnectionState == 'connected') {
+        _connectionState = ConnectionState.connected;
+        _connectedDeviceId = _serviceConnectedDevice;
+        await refreshBackgroundData();
+      }
+
+      notifyListeners();
+    } catch (e) {
+      print('BluetoothProvider: Error checking foreground service status: $e');
+    }
+  }
+
+  /// Connect to device via foreground service
+  Future<bool> connectViaService(String deviceId) async {
+    if (!_isInitialized || !Platform.isAndroid) {
+      return false;
+    }
+
+    final success = await _bluetoothService.connectViaService(deviceId);
+    if (success) {
+      _connectedDeviceId = deviceId;
+      // Wait a bit for connection to establish
+      await Future.delayed(const Duration(seconds: 3));
+      await checkForegroundServiceStatus();
+    }
+    return success;
+  }
+
+  /// Disconnect via foreground service
+  Future<bool> disconnectViaService() async {
+    if (!_isInitialized || !Platform.isAndroid) {
+      return false;
+    }
+
+    final success = await _bluetoothService.disconnectViaService();
+    if (success) {
+      _connectedDeviceId = null;
+      _connectedDeviceName = null;
+      _connectionState = ConnectionState.disconnected;
+      await checkForegroundServiceStatus();
+    }
+    return success;
+  }
+
+  /// Refresh background data from service
+  Future<void> refreshBackgroundData() async {
+    if (!_isInitialized || !Platform.isAndroid) {
+      return;
+    }
+
+    try {
+      _backgroundHealthData = await _bluetoothService.getBackgroundHealthData();
+      _backgroundSleepData = await _bluetoothService.getBackgroundSleepData();
+      notifyListeners();
+    } catch (e) {
+      print('BluetoothProvider: Error refreshing background data: $e');
+    }
+  }
+
+  /// Start foreground service and connect to device
+  Future<bool> startForegroundServiceAndConnect(String deviceId) async {
+    if (!_isInitialized || !Platform.isAndroid) {
+      return false;
+    }
+
+    try {
+      // Start the foreground service
+      final serviceStarted = await _bluetoothService.startForegroundService();
+      if (!serviceStarted) {
+        return false;
+      }
+
+      // Wait a bit for service to start
+      await Future.delayed(const Duration(seconds: 1));
+
+      // Connect via service
+      final connected = await connectViaService(deviceId);
+      if (connected) {
+        await checkForegroundServiceStatus();
+      }
+      return connected;
+    } catch (e) {
+      print(
+        'BluetoothProvider: Error starting foreground service and connecting: $e',
+      );
+      return false;
+    }
+  }
+
+  /// Get background connection status text
+  String getBackgroundConnectionStatusText() {
+    if (!Platform.isAndroid) {
+      return 'Not available on this platform';
+    }
+
+    if (!_isForegroundServiceRunning) {
+      return 'Background service not running';
+    }
+
+    switch (_serviceConnectionState) {
+      case 'connected':
+        return 'Connected in background';
+      case 'connecting':
+        return 'Connecting in background...';
+      case 'disconnected':
+        return 'Disconnected in background';
+      case 'disconnecting':
+        return 'Disconnecting in background...';
+      default:
+        return 'Unknown background state';
+    }
+  }
+
+  /// Set up periodic background data refresh
+  void _setupBackgroundDataRefresh() {
+    // Refresh background data every 30 seconds if service is running
+    Timer.periodic(const Duration(seconds: 30), (timer) async {
+      if (_isForegroundServiceRunning && Platform.isAndroid) {
+        await refreshBackgroundData();
+      }
+    });
   }
 
   @override

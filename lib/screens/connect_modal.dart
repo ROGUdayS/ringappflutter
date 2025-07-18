@@ -473,7 +473,10 @@ class _ConnectModalState extends State<ConnectModal>
     BluetoothProvider bluetoothProvider,
     BluetoothDevice device,
   ) async {
-    final success = await bluetoothProvider.connectToDevice(device);
+    final success = await bluetoothProvider.connect(
+      device.id,
+      useBackgroundService: false,
+    );
 
     if (success && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(

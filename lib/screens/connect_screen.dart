@@ -451,12 +451,35 @@ class _ConnectScreenState extends State<ConnectScreen> {
     BluetoothProvider bluetoothProvider,
     BluetoothDevice device,
   ) async {
-    final success = await bluetoothProvider.connectToDevice(device);
+    // Show connection options dialog
+    final connectionType = await _showConnectionOptionsDialog(device);
+
+    if (connectionType == null) return; // User cancelled
+
+    bool success = false;
+
+    if (connectionType == 'background') {
+      // Connect via foreground service for background connectivity
+      success = await bluetoothProvider.connect(
+        device.id,
+        useBackgroundService: true,
+      );
+    } else {
+      // Regular connection
+      success = await bluetoothProvider.connect(
+        device.id,
+        useBackgroundService: false,
+      );
+    }
 
     if (success && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Connected to ${device.name}'),
+          content: Text(
+            connectionType == 'background'
+                ? 'Connected to ${device.name} in background mode'
+                : 'Connected to ${device.name}',
+          ),
           backgroundColor: const Color(0xFF4ECDC4),
           behavior: SnackBarBehavior.floating,
           shape: RoundedRectangleBorder(
@@ -483,6 +506,48 @@ class _ConnectScreenState extends State<ConnectScreen> {
         ),
       );
     }
+  }
+
+  Future<String?> _showConnectionOptionsDialog(BluetoothDevice device) async {
+    return showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: const Color(0xFF2A2A3E),
+        title: Text(
+          'Connect to ${device.name}',
+          style: const TextStyle(color: Colors.white),
+        ),
+        content: const Text(
+          'Choose connection type:',
+          style: TextStyle(color: Colors.white70),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text(
+              'Cancel',
+              style: TextStyle(color: Colors.white70),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(context).pop('normal'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF4ECDC4),
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Normal'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(context).pop('background'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.blue,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Background'),
+          ),
+        ],
+      ),
+    );
   }
 
   void _showDisconnectDialog(

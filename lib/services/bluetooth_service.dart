@@ -567,6 +567,122 @@ class BluetoothService {
     }
   }
 
+  /// Check if the foreground service is running
+  Future<bool> isForegroundServiceRunning() async {
+    try {
+      if (Platform.isAndroid) {
+        final result = await _channel.invokeMethod(
+          'isForegroundServiceRunning',
+        );
+        return result ?? false;
+      }
+      return false;
+    } catch (e) {
+      print('Error checking foreground service status: $e');
+      return false;
+    }
+  }
+
+  /// Get the connection state from the foreground service
+  Future<String?> getServiceConnectionState() async {
+    try {
+      if (Platform.isAndroid) {
+        final result = await _channel.invokeMethod('getServiceConnectionState');
+        return result;
+      }
+      return null;
+    } catch (e) {
+      print('Error getting service connection state: $e');
+      return null;
+    }
+  }
+
+  /// Get the connected device from the foreground service
+  Future<String?> getServiceConnectedDevice() async {
+    try {
+      if (Platform.isAndroid) {
+        final result = await _channel.invokeMethod('getServiceConnectedDevice');
+        return result;
+      }
+      return null;
+    } catch (e) {
+      print('Error getting service connected device: $e');
+      return null;
+    }
+  }
+
+  /// Connect to a device via the foreground service
+  Future<bool> connectViaService(String deviceId) async {
+    try {
+      if (Platform.isAndroid) {
+        final result = await _channel.invokeMethod('connectViaService', {
+          'deviceId': deviceId,
+        });
+        return result ?? false;
+      }
+      return false;
+    } catch (e) {
+      print('Error connecting via service: $e');
+      return false;
+    }
+  }
+
+  /// Disconnect from device via the foreground service
+  Future<bool> disconnectViaService() async {
+    try {
+      if (Platform.isAndroid) {
+        final result = await _channel.invokeMethod('disconnectViaService');
+        return result ?? false;
+      }
+      return false;
+    } catch (e) {
+      print('Error disconnecting via service: $e');
+      return false;
+    }
+  }
+
+  /// Get background health data collected by the service
+  Future<Map<String, dynamic>?> getBackgroundHealthData() async {
+    try {
+      if (Platform.isAndroid) {
+        final result = await _channel.invokeMethod('getBackgroundHealthData');
+        if (result is Map) {
+          final Map<String, dynamic> convertedMap = {};
+          result.forEach((key, value) {
+            convertedMap[key.toString()] = value;
+          });
+          return convertedMap;
+        }
+        return null;
+      }
+      return null;
+    } catch (e) {
+      print('Error getting background health data: $e');
+      return null;
+    }
+  }
+
+  /// Get background sleep data collected by the service
+  Future<Map<String, dynamic>?> getBackgroundSleepData() async {
+    try {
+      if (Platform.isAndroid) {
+        final result = await _channel.invokeMethod('getBackgroundSleepData');
+        if (result is Map) {
+          final Map<String, dynamic> convertedMap = {};
+          result.forEach((key, value) {
+            convertedMap[key.toString()] = value;
+          });
+          return convertedMap;
+        }
+        return null;
+      }
+      return null;
+    } catch (e) {
+      print('Error getting background sleep data: $e');
+      return null;
+    }
+  }
+
   /// Dispose resources
   void dispose() {
     _bluetoothStateController.close();
