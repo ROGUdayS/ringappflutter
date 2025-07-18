@@ -98,14 +98,6 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
               ),
               const SizedBox(height: 20),
 
-              // Auto-Reconnection Section
-              _buildSectionCard(
-                'Connection Settings',
-                Icons.bluetooth,
-                _buildConnectionSettingsList(bluetoothProvider),
-              ),
-              const SizedBox(height: 20),
-
               // Device Management Section
               _buildSectionCard(
                 'Device Management',
@@ -336,97 +328,6 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildConnectionSettingsList(BluetoothProvider bluetoothProvider) {
-    return FutureBuilder<bool>(
-      future: bluetoothProvider.isAutoReconnectEnabled(),
-      builder: (context, snapshot) {
-        final isEnabled = snapshot.data ?? true;
-
-        return Column(
-          children: [
-            _buildSwitchListItem(
-              'Auto-Reconnect',
-              'Automatically reconnect when connection is lost',
-              Icons.bluetooth_searching,
-              const Color(0xFF4ECDC4),
-              isEnabled,
-              (value) async {
-                await bluetoothProvider.setAutoReconnectEnabled(value);
-                setState(() {}); // Refresh the UI
-              },
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _buildSwitchListItem(
-    String title,
-    String subtitle,
-    IconData icon,
-    Color color,
-    bool value,
-    ValueChanged<bool> onChanged,
-  ) {
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: Colors.white.withOpacity(0.03),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: Colors.white.withOpacity(0.05)),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 48,
-              height: 48,
-              decoration: BoxDecoration(
-                color: color.withOpacity(0.2),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(icon, color: color, size: 24),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.white,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: Colors.white.withOpacity(0.7),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Switch(
-              value: value,
-              onChanged: onChanged,
-              activeColor: const Color(0xFF4ECDC4),
-              activeTrackColor: const Color(0xFF4ECDC4).withOpacity(0.3),
-              inactiveThumbColor: Colors.white.withOpacity(0.5),
-              inactiveTrackColor: Colors.white.withOpacity(0.1),
-            ),
-          ],
-        ),
       ),
     );
   }
