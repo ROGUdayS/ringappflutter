@@ -4,6 +4,7 @@ import '../providers/auth_provider.dart';
 import '../providers/bluetooth_provider.dart';
 import 'auth_screen.dart';
 import 'connect_modal.dart';
+import 'device_management_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -248,12 +249,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
               ] else ...[
                 ElevatedButton.icon(
-                  onPressed: () => showModalBottomSheet(
-                    context: context,
-                    isScrollControlled: true,
-                    backgroundColor: Colors.transparent,
-                    builder: (context) => const ConnectModal(),
-                  ),
+                  onPressed: () {
+                    if (isConnected) {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (context) => const DeviceManagementScreen(),
+                        ),
+                      );
+                    } else {
+                      showModalBottomSheet(
+                        context: context,
+                        isScrollControlled: true,
+                        backgroundColor: Colors.transparent,
+                        builder: (context) => const ConnectModal(),
+                      );
+                    }
+                  },
                   icon: Icon(
                     isConnected ? Icons.bluetooth_connected : Icons.bluetooth,
                     size: 18,

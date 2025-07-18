@@ -15,6 +15,11 @@ class BluetoothProvider extends ChangeNotifier {
   String? _connectedDeviceName;
   int _connectedDeviceBattery = 0;
   DateTime? _lastSyncTime;
+  String? _deviceFirmwareVersion;
+  int? _deviceSize;
+  int? _deviceColor;
+  int? _deviceChargingMode;
+  int? _deviceBatteryState;
 
   // Getters
   BluetoothState get bluetoothState => _bluetoothState;
@@ -29,6 +34,11 @@ class BluetoothProvider extends ChangeNotifier {
   String? get connectedDeviceName => _connectedDeviceName;
   int get connectedDeviceBattery => _connectedDeviceBattery;
   DateTime? get lastSyncTime => _lastSyncTime;
+  String? get deviceFirmwareVersion => _deviceFirmwareVersion;
+  int? get deviceSize => _deviceSize;
+  int? get deviceColor => _deviceColor;
+  int? get deviceChargingMode => _deviceChargingMode;
+  int? get deviceBatteryState => _deviceBatteryState;
   BluetoothService get bluetoothService =>
       _bluetoothService; // Expose for testing
 
@@ -204,8 +214,14 @@ class BluetoothProvider extends ChangeNotifier {
     if (success) {
       _connectedDeviceId = device.id;
       _connectedDeviceName = device.name;
-      // Simulate battery level for now
-      _connectedDeviceBattery = 85;
+
+      print(
+        'BluetoothProvider: Connected to device: ${device.name} (${device.id})',
+      );
+
+      // Wait a bit for the connection to stabilize, then get device info
+      await Future.delayed(const Duration(seconds: 2));
+      await refreshConnectedDeviceInfo();
     }
     return success;
   }
@@ -225,18 +241,52 @@ class BluetoothProvider extends ChangeNotifier {
     return success;
   }
 
+  /// Set auto-reconnection enabled/disabled
+  Future<bool> setAutoReconnectEnabled(bool enabled) async {
+    if (!_isInitialized) {
+      return false;
+    }
+    return await _bluetoothService.setAutoReconnectEnabled(enabled);
+  }
+
+  /// Check if auto-reconnection is enabled
+  Future<bool> isAutoReconnectEnabled() async {
+    if (!_isInitialized) {
+      return false;
+    }
+    return await _bluetoothService.isAutoReconnectEnabled();
+  }
+
   /// Get the current connected device information
   Future<void> refreshConnectedDeviceInfo() async {
     if (!_isInitialized || !isConnected) {
+      print(
+        'BluetoothProvider: Cannot refresh device info - not initialized or not connected',
+      );
       return;
     }
 
+    print('BluetoothProvider: Refreshing connected device info...');
     final deviceInfo = await _bluetoothService.getConnectedDevice();
+    print('BluetoothProvider: Received device info: $deviceInfo');
+
     if (deviceInfo != null) {
-      _connectedDeviceName = deviceInfo['name'];
+      // Update device information with the data from native side
       _connectedDeviceBattery = deviceInfo['battery'] ?? 0;
+      _deviceBatteryState = deviceInfo['batteryState'];
+      _deviceFirmwareVersion = deviceInfo['firmwareVersion'];
+      _deviceSize = deviceInfo['deviceSize'];
+      _deviceColor = deviceInfo['deviceColor'];
+      _deviceChargingMode = deviceInfo['chargingMode'];
       _lastSyncTime = DateTime.now();
+
+      print(
+        'BluetoothProvider: Updated device info - Battery: $_connectedDeviceBattery%, Firmware: $_deviceFirmwareVersion, Size: $_deviceSize, Color: $_deviceColor',
+      );
+
       notifyListeners();
+    } else {
+      print('BluetoothProvider: No device info received from native side');
     }
   }
 
@@ -319,6 +369,88 @@ class BluetoothProvider extends ChangeNotifier {
     } else {
       return '${difference.inDays} days ago';
     }
+  }
+
+  /// Device Management Methods
+  Future<void> rebootDevice() async {
+    if (!_isInitialized || !isConnected) {
+      return;
+    }
+    await _bluetoothService.rebootDevice();
+  }
+
+  Future<void> shutdownDevice() async {
+    if (!_isInitialized || !isConnected) {
+      return;
+    }
+    await _bluetoothService.shutdownDevice();
+  }
+
+  Future<void> factoryResetDevice() async {
+    if (!_isInitialized || !isConnected) {
+      return;
+    }
+    await _bluetoothService.factoryResetDevice();
+  }
+
+  Future<void> bindNewDevice() async {
+    if (!_isInitialized || !isConnected) {
+      return;
+    }
+    await _bluetoothService.bindNewDevice();
+  }
+
+  Future<void> checkFirmwareUpdate() async {
+    if (!_isInitialized || !isConnected) {
+      return;
+    }
+    await _bluetoothService.checkFirmwareUpdate();
+  }
+
+  Future<void> startFirmwareUpgrade(String filePath) async {
+    if (!_isInitialized || !isConnected) {
+      return;
+    }
+    await _bluetoothService.startFirmwareUpgrade(filePath);
+  }
+
+  /// Refresh device information
+  Future<void> refreshDeviceInfo() async {
+    if (!_isInitialized || !isConnected) {
+      print(
+        'BluetoothProvider: Cannot refresh device info - not initialized or not connected',
+      );
+      return;
+    }
+
+    print('BluetoothProvider: Starting device info refresh...');
+
+    // First trigger the native side to refresh device info
+    await _bluetoothService.refreshDeviceInfo();
+
+    // Wait a bit for the native side to process
+    await Future.delayed(const Duration(milliseconds: 500));
+
+    // Then get the updated device info
+    await refreshConnectedDeviceInfo();
+
+    print('BluetoothProvider: Device info refresh completed');
+  }
+
+  /// Start the Android foreground Bluetooth service
+  Future<bool> startForegroundService() async {
+    if (!_isInitialized) {
+      return false;
+    }
+    return await _bluetoothService.startForegroundService();
+  }
+
+  /// Stop the Android foreground Bluetooth service
+  Future<bool> stopForegroundService() async {
+    if (!_isInitialized) {
+      return false;
+    }
+    return await _bluetoothService.stopForegroundService();
   }
 
   @override

@@ -346,12 +346,58 @@ class BluetoothService {
     }
   }
 
+  /// Set auto-reconnection enabled/disabled
+  Future<bool> setAutoReconnectEnabled(bool enabled) async {
+    try {
+      if (Platform.isAndroid) {
+        final result = await _channel.invokeMethod('setAutoReconnectEnabled', {
+          'enabled': enabled,
+        });
+        return result ?? false;
+      } else if (Platform.isIOS) {
+        // iOS doesn't support auto-reconnection yet
+        return false;
+      }
+      return false;
+    } catch (e) {
+      print('Error setting auto-reconnect: $e');
+      return false;
+    }
+  }
+
+  /// Check if auto-reconnection is enabled
+  Future<bool> isAutoReconnectEnabled() async {
+    try {
+      if (Platform.isAndroid) {
+        final result = await _channel.invokeMethod('isAutoReconnectEnabled');
+        return result ?? false;
+      } else if (Platform.isIOS) {
+        // iOS doesn't support auto-reconnection yet
+        return false;
+      }
+      return false;
+    } catch (e) {
+      print('Error checking auto-reconnect status: $e');
+      return false;
+    }
+  }
+
   /// Get connected device information
   Future<Map<String, dynamic>?> getConnectedDevice() async {
     try {
       if (Platform.isAndroid) {
         final result = await _channel.invokeMethod('getConnectedDevice');
-        return result;
+        print('BluetoothService: getConnectedDevice result: $result');
+
+        // Convert Map<Object?, Object?> to Map<String, dynamic>
+        if (result is Map) {
+          final Map<String, dynamic> convertedMap = {};
+          result.forEach((key, value) {
+            convertedMap[key.toString()] = value;
+          });
+          return convertedMap;
+        }
+        return null;
       } else if (Platform.isIOS) {
         final result = await _channel.invokeMethod('getConnectedDevice');
         return result;
@@ -360,6 +406,19 @@ class BluetoothService {
     } catch (e) {
       print('Error getting connected device: $e');
       return null;
+    }
+  }
+
+  /// Refresh device information
+  Future<void> refreshDeviceInfo() async {
+    try {
+      if (Platform.isAndroid) {
+        await _channel.invokeMethod('refreshDeviceInfo');
+      } else if (Platform.isIOS) {
+        await _channel.invokeMethod('refreshDeviceInfo');
+      }
+    } catch (e) {
+      print('Error refreshing device info: $e');
     }
   }
 
@@ -374,6 +433,137 @@ class BluetoothService {
     } catch (e) {
       print('Error testing plugin: $e');
       return null;
+    }
+  }
+
+  /// Test SDK functionality
+  Future<bool> testSDK() async {
+    try {
+      if (Platform.isAndroid) {
+        final result = await _channel.invokeMethod('testSDK');
+        return result ?? false;
+      }
+      return false;
+    } catch (e) {
+      print('Error testing SDK: $e');
+      return false;
+    }
+  }
+
+  /// Device Management Methods
+  Future<void> rebootDevice() async {
+    try {
+      if (Platform.isAndroid) {
+        await _channel.invokeMethod('rebootDevice');
+      } else if (Platform.isIOS) {
+        await _channel.invokeMethod('rebootDevice');
+      }
+    } catch (e) {
+      print('Error rebooting device: $e');
+    }
+  }
+
+  Future<void> shutdownDevice() async {
+    try {
+      if (Platform.isAndroid) {
+        await _channel.invokeMethod('shutdownDevice');
+      } else if (Platform.isIOS) {
+        await _channel.invokeMethod('shutdownDevice');
+      }
+    } catch (e) {
+      print('Error shutting down device: $e');
+    }
+  }
+
+  Future<void> factoryResetDevice() async {
+    try {
+      if (Platform.isAndroid) {
+        await _channel.invokeMethod('factoryResetDevice');
+      } else if (Platform.isIOS) {
+        await _channel.invokeMethod('factoryResetDevice');
+      }
+    } catch (e) {
+      print('Error factory resetting device: $e');
+    }
+  }
+
+  Future<void> bindNewDevice() async {
+    try {
+      if (Platform.isAndroid) {
+        await _channel.invokeMethod('bindNewDevice');
+      } else if (Platform.isIOS) {
+        await _channel.invokeMethod('bindNewDevice');
+      }
+    } catch (e) {
+      print('Error binding new device: $e');
+    }
+  }
+
+  Future<Map<String, dynamic>?> checkFirmwareUpdate() async {
+    try {
+      if (Platform.isAndroid) {
+        final result = await _channel.invokeMethod('checkFirmwareUpdate');
+        if (result is Map) {
+          final Map<String, dynamic> convertedMap = {};
+          result.forEach((key, value) {
+            convertedMap[key.toString()] = value;
+          });
+          return convertedMap;
+        }
+        return null;
+      } else if (Platform.isIOS) {
+        final result = await _channel.invokeMethod('checkFirmwareUpdate');
+        return result;
+      }
+      return null;
+    } catch (e) {
+      print('Error checking firmware update: $e');
+      return null;
+    }
+  }
+
+  /// Start firmware upgrade
+  Future<void> startFirmwareUpgrade(String filePath) async {
+    try {
+      if (Platform.isAndroid) {
+        await _channel.invokeMethod('startFirmwareUpgrade', {
+          'filePath': filePath,
+        });
+      } else if (Platform.isIOS) {
+        await _channel.invokeMethod('startFirmwareUpgrade', {
+          'filePath': filePath,
+        });
+      }
+    } catch (e) {
+      print('Error starting firmware upgrade: $e');
+    }
+  }
+
+  /// Start the Android foreground Bluetooth service
+  Future<bool> startForegroundService() async {
+    try {
+      if (Platform.isAndroid) {
+        final result = await _channel.invokeMethod('startForegroundService');
+        return result ?? false;
+      }
+      return false;
+    } catch (e) {
+      print('Error starting foreground service: $e');
+      return false;
+    }
+  }
+
+  /// Stop the Android foreground Bluetooth service
+  Future<bool> stopForegroundService() async {
+    try {
+      if (Platform.isAndroid) {
+        final result = await _channel.invokeMethod('stopForegroundService');
+        return result ?? false;
+      }
+      return false;
+    } catch (e) {
+      print('Error stopping foreground service: $e');
+      return false;
     }
   }
 

@@ -369,3 +369,132 @@ flutter run
 1. Make sure `GoogleService-Info.plist` is in Xcode project
 2. Check target membership
 3. Verify file path in project settings
+
+## Other Commands
+
+- `adb logcat --pid=13300`
+- `adb shell pidof com.example.linkhealth`
+
+Great question Sri — if you want to **run and debug your Flutter app on an Android device wirelessly**, you absolutely can! It’s a game-changer for development — no more dangling USB cables 😎
+
+Here's how to set it up.
+
+---
+
+## Steps to Connect Flutter to Android Device Over Wi-Fi
+
+### Prerequisites:
+
+- Phone and computer **must be on the same Wi-Fi network**.
+- USB **required for one-time setup** unless you're already connected via ADB over Wi-Fi.
+
+---
+
+### 1. **Connect via USB first** (just for setup)
+
+```bash
+adb devices
+```
+
+You should see your device listed.
+
+---
+
+### 2. **Enable ADB over TCP/IP**
+
+Tell your device to listen for ADB connections over port 5555 (standard):
+
+```bash
+adb tcpip 5555
+```
+
+Terminal will say:
+
+```
+restarting in TCP mode port: 5555
+```
+
+---
+
+### 3. **Find your device’s IP address**
+
+On your phone:
+
+- Go to **Settings > About phone > Status** or **Wi-Fi settings**.
+- Look for something like `192.168.1.5`.
+
+Or just run this:
+
+```bash
+adb shell ip route
+```
+
+You'll see something like:
+
+```
+192.168.1.0/24 dev wlan0  proto kernel  scope link  src 192.168.1.5
+```
+
+Copy that IP: `192.168.1.5` (your device’s local IP)
+
+---
+
+### 4. **Connect to device wirelessly**
+
+```bash
+adb connect 192.168.1.5
+```
+
+(Replace with your actual IP)
+
+It should respond:
+
+```
+connected to 192.168.1.5:5555
+```
+
+---
+
+### 5. **Remove the USB cable**
+
+Now you can unplug the phone — it's connected over Wi-Fi.
+
+---
+
+### 6. **Check Flutter sees your device**
+
+```bash
+flutter devices
+```
+
+You should see your phone listed 🎉
+
+Now you can run:
+
+```bash
+flutter run
+```
+
+And it will install and launch the app wirelessly.
+
+---
+
+### 🔁 Optional: Switch back to USB later
+
+If you want to go back to USB debugging:
+
+```bash
+adb usb
+```
+
+---
+
+## Quick Tip
+
+If you’re often switching networks or rebooting, you may need to reconnect using the IP again:
+
+```bash
+adb connect <your_device_ip>
+```
+
+---
