@@ -15,6 +15,8 @@ demo-android/
 demo-ios/
 *.pdf
 Documentation/*.pdf
+Documentation/AndroidSDKGuide.md
+Documentation/IOSSDKGuide.md
 
 # IntelliJ related
 *.iml
