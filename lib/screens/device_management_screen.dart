@@ -10,15 +10,21 @@ class DeviceManagementScreen extends StatefulWidget {
 }
 
 class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
+  bool _isBackgroundServiceRunning = false;
+
   @override
   void initState() {
     super.initState();
     // Refresh device information when screen opens
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      Provider.of<BluetoothProvider>(
-        context,
-        listen: false,
-      ).refreshDeviceInfo();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final provider = Provider.of<BluetoothProvider>(context, listen: false);
+      await provider.refreshDeviceInfo();
+
+      // Check background service status
+      final isRunning = await provider.isBackgroundServiceRunning();
+      setState(() {
+        _isBackgroundServiceRunning = isRunning;
+      });
     });
   }
 
@@ -95,6 +101,14 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
                 'Device Information',
                 Icons.info_outline,
                 _buildDeviceInfoList(bluetoothProvider),
+              ),
+              const SizedBox(height: 20),
+
+              // Background Service Section
+              _buildSectionCard(
+                'Background Service',
+                Icons.settings_system_daydream,
+                _buildBackgroundServiceSection(bluetoothProvider),
               ),
               const SizedBox(height: 20),
 
@@ -234,6 +248,146 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
           ),
           // Section content
           content,
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBackgroundServiceSection(BluetoothProvider bluetoothProvider) {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.03),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.white.withOpacity(0.05)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.settings_system_daydream,
+                color: const Color(0xFF4ECDC4),
+                size: 20,
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Keep Connected',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      _isBackgroundServiceRunning
+                          ? 'Background service is running'
+                          : 'Background service is stopped',
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: Colors.white.withOpacity(0.7),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Switch(
+                value: _isBackgroundServiceRunning,
+                onChanged: (value) async {
+                  setState(() {
+                    _isBackgroundServiceRunning = value;
+                  });
+
+                  if (value) {
+                    // Start background service
+                    final success = await bluetoothProvider
+                        .startBackgroundService();
+                    if (!success) {
+                      setState(() {
+                        _isBackgroundServiceRunning = false;
+                      });
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Failed to start background service'),
+                          backgroundColor: Colors.red,
+                        ),
+                      );
+                    } else {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Background service started'),
+                          backgroundColor: Colors.green,
+                        ),
+                      );
+                    }
+                  } else {
+                    // Stop background service
+                    final success = await bluetoothProvider
+                        .stopBackgroundService();
+                    if (!success) {
+                      setState(() {
+                        _isBackgroundServiceRunning = true;
+                      });
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Failed to stop background service'),
+                          backgroundColor: Colors.red,
+                        ),
+                      );
+                    } else {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Background service stopped'),
+                          backgroundColor: Colors.orange,
+                        ),
+                      );
+                    }
+                  }
+                },
+                activeColor: const Color(0xFF4ECDC4),
+                activeTrackColor: const Color(0xFF4ECDC4).withOpacity(0.3),
+                inactiveThumbColor: Colors.white.withOpacity(0.7),
+                inactiveTrackColor: Colors.white.withOpacity(0.1),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: const Color(0xFF4ECDC4).withOpacity(0.1),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: const Color(0xFF4ECDC4).withOpacity(0.3),
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.info_outline,
+                  color: const Color(0xFF4ECDC4),
+                  size: 16,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'When enabled, your smart ring will stay connected even when the app is closed or cleared from recent apps.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: const Color(0xFF4ECDC4).withOpacity(0.8),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );

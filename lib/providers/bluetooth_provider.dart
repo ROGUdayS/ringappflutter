@@ -222,6 +222,9 @@ class BluetoothProvider extends ChangeNotifier {
       // Wait a bit for the connection to stabilize, then get device info
       await Future.delayed(const Duration(seconds: 2));
       await refreshConnectedDeviceInfo();
+
+      // Automatically start background service when connected
+      await startBackgroundService();
     }
     return success;
   }
@@ -231,6 +234,9 @@ class BluetoothProvider extends ChangeNotifier {
     if (!_isInitialized) {
       return false;
     }
+
+    // Stop background service first
+    await stopBackgroundService();
 
     final success = await _bluetoothService.disconnect();
     if (success) {
@@ -419,6 +425,58 @@ class BluetoothProvider extends ChangeNotifier {
     await refreshConnectedDeviceInfo();
 
     print('BluetoothProvider: Device info refresh completed');
+  }
+
+  /// Background Service Methods
+  /// Start background service to maintain connection when app is closed
+  Future<bool> startBackgroundService() async {
+    if (!_isInitialized || !isConnected || _connectedDeviceId == null) {
+      print(
+        'BluetoothProvider: Cannot start background service - not connected or no device ID',
+      );
+      return false;
+    }
+
+    print(
+      'BluetoothProvider: Starting background service for device: $_connectedDeviceId',
+    );
+    final success = await _bluetoothService.startBackgroundService(
+      _connectedDeviceId!,
+      _connectedDeviceName,
+    );
+
+    if (success) {
+      print('BluetoothProvider: Background service started successfully');
+    } else {
+      print('BluetoothProvider: Failed to start background service');
+    }
+
+    return success;
+  }
+
+  /// Stop background service
+  Future<bool> stopBackgroundService() async {
+    print('BluetoothProvider: Stopping background service');
+    final success = await _bluetoothService.stopBackgroundService();
+
+    if (success) {
+      print('BluetoothProvider: Background service stopped successfully');
+    } else {
+      print('BluetoothProvider: Failed to stop background service');
+    }
+
+    return success;
+  }
+
+  /// Check if background service is running
+  Future<bool> isBackgroundServiceRunning() async {
+    if (!_isInitialized) {
+      return false;
+    }
+
+    final isRunning = await _bluetoothService.isBackgroundServiceRunning();
+    print('BluetoothProvider: Background service running: $isRunning');
+    return isRunning;
   }
 
   @override

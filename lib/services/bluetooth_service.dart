@@ -503,6 +503,57 @@ class BluetoothService {
     }
   }
 
+  /// Background Service Methods
+  /// Start background service to maintain connection when app is closed
+  Future<bool> startBackgroundService(
+    String deviceId,
+    String? deviceName,
+  ) async {
+    try {
+      if (Platform.isAndroid) {
+        final result = await _channel.invokeMethod('startBackgroundService', {
+          'deviceId': deviceId,
+          'deviceName': deviceName,
+        });
+        return result ?? false;
+      }
+      return false;
+    } catch (e) {
+      print('Error starting background service: $e');
+      return false;
+    }
+  }
+
+  /// Stop background service
+  Future<bool> stopBackgroundService() async {
+    try {
+      if (Platform.isAndroid) {
+        final result = await _channel.invokeMethod('stopBackgroundService');
+        return result ?? false;
+      }
+      return false;
+    } catch (e) {
+      print('Error stopping background service: $e');
+      return false;
+    }
+  }
+
+  /// Check if background service is running
+  Future<bool> isBackgroundServiceRunning() async {
+    try {
+      if (Platform.isAndroid) {
+        final result = await _channel.invokeMethod(
+          'isBackgroundServiceRunning',
+        );
+        return result ?? false;
+      }
+      return false;
+    } catch (e) {
+      print('Error checking background service status: $e');
+      return false;
+    }
+  }
+
   /// Dispose resources
   void dispose() {
     _bluetoothStateController.close();
