@@ -545,6 +545,64 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
         ),
       },
       {
+        'title': 'Disconnect Device',
+        'subtitle': 'Disconnect from the current device',
+        'icon': Icons.bluetooth_disabled,
+        'color': Colors.orange,
+        'action': () => _showConfirmationDialog(
+          'Disconnect Device',
+          'Are you sure you want to disconnect from the device? You can reconnect later.',
+          () async {
+            final success = await bluetoothProvider.disconnectDevice();
+            if (success) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Device disconnected successfully'),
+                  backgroundColor: Colors.green,
+                ),
+              );
+              Navigator.of(context).pop();
+            } else {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Failed to disconnect device'),
+                  backgroundColor: Colors.red,
+                ),
+              );
+            }
+          },
+        ),
+      },
+      {
+        'title': 'Forget Device',
+        'subtitle': 'Remove device binding and connection history',
+        'icon': Icons.delete_forever,
+        'color': Colors.red,
+        'action': () => _showConfirmationDialog(
+          'Forget Device',
+          'This will remove the device binding and connection history. You will need to reconnect and bind the device again. Are you sure?',
+          () async {
+            final success = await bluetoothProvider.forgetDevice();
+            if (success) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Device forgotten successfully'),
+                  backgroundColor: Colors.green,
+                ),
+              );
+              Navigator.of(context).pop();
+            } else {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Failed to forget device'),
+                  backgroundColor: Colors.red,
+                ),
+              );
+            }
+          },
+        ),
+      },
+      {
         'title': 'Check Firmware Update',
         'subtitle': 'Check device charging mode for correct firmware',
         'icon': Icons.system_update_alt,

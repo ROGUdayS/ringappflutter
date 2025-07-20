@@ -52,6 +52,16 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
     private var bluetoothGatt: BluetoothGatt? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     
+    // Scan timeout handling
+    private var scanTimeoutHandler: Handler? = null
+    private var scanTimeoutRunnable: Runnable? = null
+    private var pendingScanRequest: Result? = null
+    
+    // Battery monitoring
+    private var batteryMonitorHandler: Handler? = null
+    private var batteryMonitorRunnable: Runnable? = null
+    private var isMonitoringBattery = false
+    
     // Activity for permission requests
     private var activity: Activity? = null
 
@@ -182,9 +192,10 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             "startFirmwareUpgrade" -> startFirmwareUpgrade(call, result)
             "refreshDeviceInfo" -> refreshDeviceInfo(result)
             "testSDK" -> testSDK(result)
-            "startBackgroundService" -> startBackgroundService(call, result)
-            "stopBackgroundService" -> stopBackgroundService(result)
-            "isBackgroundServiceRunning" -> isBackgroundServiceRunning(result)
+            "disconnectDevice" -> disconnectDevice(result)
+            "forgetDevice" -> forgetDevice(result)
+            "startBatteryMonitoring" -> startBatteryMonitoring(result)
+            "stopBatteryMonitoring" -> stopBatteryMonitoring(result)
             else -> result.notImplemented()
         }
     }
@@ -213,6 +224,9 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                 println("BluetoothPlugin: Error initializing NexRing SDK: ${e.message}")
                 // Continue without SDK for now
             }
+
+            // Check for existing connection and bound devices
+            checkExistingConnection()
 
             // Send initial state
             sendBluetoothState()
@@ -250,37 +264,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             return
         }
 
-        if (Build.VERSION.SDK_INT >= 33) {
-            // Android 13+ (API 33+): Need Bluetooth, location, and notification permissions
-            val permissions = arrayOf(
-                Manifest.permission.BLUETOOTH_SCAN,
-                Manifest.permission.BLUETOOTH_CONNECT,
-                Manifest.permission.ACCESS_FINE_LOCATION,
-                Manifest.permission.POST_NOTIFICATIONS
-            )
-
-            val permissionsToRequest = mutableListOf<String>()
-            for (permission in permissions) {
-                if (ContextCompat.checkSelfPermission(context, permission) != PackageManager.PERMISSION_GRANTED) {
-                    permissionsToRequest.add(permission)
-                }
-            }
-
-            if (permissionsToRequest.isNotEmpty()) {
-                // Request permissions through activity
-                println("BluetoothPlugin: Requesting permissions (Android 13+): ${permissionsToRequest.joinToString()}")
-                ActivityCompat.requestPermissions(
-                    activity!!,
-                    permissionsToRequest.toTypedArray(),
-                    REQUEST_PERMISSIONS
-                )
-                result.success(false) // Will be updated when permissions are granted
-            } else {
-                println("BluetoothPlugin: All permissions already granted (Android 13+)")
-                result.success(true)
-            }
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            // Android 12 (API 31-32): Need Bluetooth and location permissions
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val permissions = arrayOf(
                 Manifest.permission.BLUETOOTH_SCAN,
                 Manifest.permission.BLUETOOTH_CONNECT,
@@ -296,7 +280,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
 
             if (permissionsToRequest.isNotEmpty()) {
                 // Request permissions through activity
-                println("BluetoothPlugin: Requesting permissions (Android 12): ${permissionsToRequest.joinToString()}")
+                println("BluetoothPlugin: Requesting permissions: ${permissionsToRequest.joinToString()}")
                 ActivityCompat.requestPermissions(
                     activity!!,
                     permissionsToRequest.toTypedArray(),
@@ -304,14 +288,14 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                 )
                 result.success(false) // Will be updated when permissions are granted
             } else {
-                println("BluetoothPlugin: All permissions already granted (Android 12)")
+                println("BluetoothPlugin: All permissions already granted")
                 result.success(true)
             }
         } else {
             // For Android < 12, only location permission is needed
             val locationPermission = Manifest.permission.ACCESS_FINE_LOCATION
             if (ContextCompat.checkSelfPermission(context, locationPermission) != PackageManager.PERMISSION_GRANTED) {
-                println("BluetoothPlugin: Requesting location permission (Android < 12)")
+                println("BluetoothPlugin: Requesting location permission")
                 ActivityCompat.requestPermissions(
                     activity!!,
                     arrayOf(locationPermission),
@@ -319,7 +303,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                 )
                 result.success(false)
             } else {
-                println("BluetoothPlugin: Location permission already granted (Android < 12)")
+                println("BluetoothPlugin: Location permission already granted")
                 result.success(true)
             }
         }
@@ -334,37 +318,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             return
         }
 
-        if (Build.VERSION.SDK_INT >= 33) {
-            // Android 13+ (API 33+): Need Bluetooth, location, and notification permissions
-            val permissions = arrayOf(
-                Manifest.permission.BLUETOOTH_SCAN,
-                Manifest.permission.BLUETOOTH_CONNECT,
-                Manifest.permission.ACCESS_FINE_LOCATION,
-                Manifest.permission.POST_NOTIFICATIONS
-            )
-
-            val permissionsToRequest = mutableListOf<String>()
-            for (permission in permissions) {
-                if (ContextCompat.checkSelfPermission(context, permission) != PackageManager.PERMISSION_GRANTED) {
-                    permissionsToRequest.add(permission)
-                }
-            }
-
-            if (permissionsToRequest.isNotEmpty()) {
-                // Request permissions through activity
-                println("BluetoothPlugin: Force requesting permissions (Android 13+): ${permissionsToRequest.joinToString()}")
-                ActivityCompat.requestPermissions(
-                    activity!!,
-                    permissionsToRequest.toTypedArray(),
-                    REQUEST_PERMISSIONS
-                )
-                result.success(false) // Will be updated when permissions are granted
-            } else {
-                println("BluetoothPlugin: All permissions already granted (Android 13+)")
-                result.success(true)
-            }
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            // Android 12 (API 31-32): Need Bluetooth and location permissions
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val permissions = arrayOf(
                 Manifest.permission.BLUETOOTH_SCAN,
                 Manifest.permission.BLUETOOTH_CONNECT,
@@ -380,7 +334,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
 
             if (permissionsToRequest.isNotEmpty()) {
                 // Request permissions through activity
-                println("BluetoothPlugin: Force requesting permissions (Android 12): ${permissionsToRequest.joinToString()}")
+                println("BluetoothPlugin: Force requesting permissions: ${permissionsToRequest.joinToString()}")
                 ActivityCompat.requestPermissions(
                     activity!!,
                     permissionsToRequest.toTypedArray(),
@@ -388,14 +342,14 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                 )
                 result.success(false) // Will be updated when permissions are granted
             } else {
-                println("BluetoothPlugin: All permissions already granted (Android 12)")
+                println("BluetoothPlugin: All permissions already granted")
                 result.success(true)
             }
         } else {
             // For Android < 12, only location permission is needed
             val locationPermission = Manifest.permission.ACCESS_FINE_LOCATION
             if (ContextCompat.checkSelfPermission(context, locationPermission) != PackageManager.PERMISSION_GRANTED) {
-                println("BluetoothPlugin: Force requesting location permission (Android < 12)")
+                println("BluetoothPlugin: Force requesting location permission")
                 ActivityCompat.requestPermissions(
                     activity!!,
                     arrayOf(locationPermission),
@@ -403,26 +357,14 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                 )
                 result.success(false)
             } else {
-                println("BluetoothPlugin: Location permission already granted (Android < 12)")
+                println("BluetoothPlugin: Location permission already granted")
                 result.success(true)
             }
         }
     }
 
     private fun hasRequiredPermissions(): Boolean {
-        return if (Build.VERSION.SDK_INT >= 33) {
-            // Android 13+ (API 33+): Need Bluetooth, location, and notification permissions
-            val permissions = arrayOf(
-                Manifest.permission.BLUETOOTH_SCAN,
-                Manifest.permission.BLUETOOTH_CONNECT,
-                Manifest.permission.ACCESS_FINE_LOCATION,
-                Manifest.permission.POST_NOTIFICATIONS
-            )
-            permissions.all { permission ->
-                ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
-            }
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            // Android 12 (API 31-32): Need Bluetooth and location permissions
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val permissions = arrayOf(
                 Manifest.permission.BLUETOOTH_SCAN,
                 Manifest.permission.BLUETOOTH_CONNECT,
@@ -432,7 +374,6 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                 ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
             }
         } else {
-            // For Android < 12, only location permission is needed
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         }
     }
@@ -453,8 +394,8 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
         }
 
         if (!hasRequiredPermissions()) {
-            println("BluetoothPlugin: Missing required permissions")
-            result.error("PERMISSION_ERROR", "Missing required Bluetooth permissions", null)
+            println("BluetoothPlugin: Missing required permissions, storing scan request for later")
+            pendingScanRequest = result
             return
         }
 
@@ -466,15 +407,26 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
 
         try {
             isScanning = true
-            println("BluetoothPlugin: Starting real device scan")
+            println("BluetoothPlugin: Starting real device scan with extended timeout")
             
-            // Configure scan settings
+            // Configure scan settings for better device discovery
             val scanSettings = ScanSettings.Builder()
                 .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                .setReportDelay(0) // Report immediately
                 .build()
 
             // Start scanning
             bluetoothLeScanner?.startScan(null, scanSettings, scanCallback)
+            
+            // Set up extended scan timeout (60 seconds instead of default)
+            scanTimeoutHandler = Handler(Looper.getMainLooper())
+            scanTimeoutRunnable = Runnable {
+                if (isScanning) {
+                    println("BluetoothPlugin: Scan timeout reached, but keeping scan active for better device discovery")
+                    // Don't stop scanning automatically - let user control it
+                }
+            }
+            scanTimeoutHandler?.postDelayed(scanTimeoutRunnable!!, 60000) // 60 second timeout
             
             result.success(true)
         } catch (e: Exception) {
@@ -546,6 +498,14 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             println("BluetoothPlugin: Stopping scan")
             bluetoothLeScanner?.stopScan(scanCallback)
             isScanning = false
+            
+            // Clean up scan timeout
+            scanTimeoutRunnable?.let { runnable ->
+                scanTimeoutHandler?.removeCallbacks(runnable)
+            }
+            scanTimeoutHandler = null
+            scanTimeoutRunnable = null
+            
             result.success(true)
         } catch (e: Exception) {
             println("BluetoothPlugin: Error stopping scan: ${e.message}")
@@ -563,18 +523,6 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
 
         try {
             println("BluetoothPlugin: Connecting to device: $deviceId")
-            
-            // Check if background service is running and stop it first
-            if (BluetoothBackgroundService.isRunning()) {
-                println("BluetoothPlugin: Background service is running, stopping it before connecting")
-                val intent = Intent(context, BluetoothBackgroundService::class.java).apply {
-                    action = BluetoothBackgroundService.ACTION_STOP_SERVICE
-                }
-                context.stopService(intent)
-                
-                // Wait a bit for the service to stop
-                Thread.sleep(1000)
-            }
             
             // Send connecting state
             sendConnectionState("connecting")
@@ -730,20 +678,29 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                                         val deviceApi = NexRingManager.get().deviceApi()
                                         println("BluetoothPlugin: Device API obtained successfully after manual setup")
                                         
-                                        // Test the connection with a simple API call
-                                        deviceApi.getBatteryInfo { batteryInfo ->
-                                            println("BluetoothPlugin: Initial battery info callback received: $batteryInfo")
-                                            if (batteryInfo != null) {
-                                                println("BluetoothPlugin: Battery level: ${batteryInfo.level}, voltage: ${batteryInfo.voltage}")
-                                            } else {
-                                                println("BluetoothPlugin: Battery info is null")
+                                        // Check if device is already bound
+                                        val boundDeviceId = getBoundDeviceIdFromPreferences()
+                                        if (boundDeviceId == connectedDevice) {
+                                            println("BluetoothPlugin: Device is already bound according to preferences")
+                                        } else {
+                                            println("BluetoothPlugin: Device not bound, attempting to bind during connection...")
+                                            // This is initial connection - bind the device
+                                            deviceApi.bind { bindResult ->
+                                                println("BluetoothPlugin: Connection-time bind callback result: $bindResult")
+                                                if (bindResult == 0) {
+                                                    println("BluetoothPlugin: Device bound successfully during connection")
+                                                    // Store binding state in SharedPreferences
+                                                    storeBoundDeviceIdInPreferences(connectedDevice ?: "")
+                                                } else {
+                                                    println("BluetoothPlugin: Device binding failed during connection with result: $bindResult")
+                                                }
                                             }
                                         }
                                     } catch (e: Exception) {
-                                        println("BluetoothPlugin: Error getting device API after manual setup: ${e.message}")
+                                        println("BluetoothPlugin: Error during connection-time binding: ${e.message}")
                                         e.printStackTrace()
                                     }
-                                }, 2000) // 2 second delay
+                                }, 3000) // 3 second delay to ensure SDK is ready
                                 
                             } catch (e: Exception) {
                                 println("BluetoothPlugin: Error in manual SDK setup: ${e.message}")
@@ -822,88 +779,10 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                     return
                 }
 
-                println("BluetoothPlugin: Device API obtained, checking bind state first...")
+                println("BluetoothPlugin: Device API obtained, getting device info directly...")
                 
-                // First check if device is already bound
-                println("BluetoothPlugin: About to call getBindState...")
-                
-                // Add timeout for bind state check
-                val bindStateTimeout = Handler(Looper.getMainLooper())
-                val bindStateTimeoutRunnable = Runnable {
-                    println("BluetoothPlugin: Bind state check timeout, proceeding with bind attempt...")
-                    // Timeout occurred, try to bind anyway
-                    deviceApi.bind { bindResult ->
-                        println("BluetoothPlugin: Bind callback result: $bindResult")
-                        when (bindResult) {
-                            0 -> {
-                                println("BluetoothPlugin: Bind successful (0), getting device info...")
-                                // Delay before getting info
-                                Handler(Looper.getMainLooper()).postDelayed({
-                                    getDeviceInfoDirectly(deviceApi, result)
-                                }, 2000) // 2 second delay after bind
-                            }
-                            -1 -> {
-                                println("BluetoothPlugin: Bind failed with result -1 (likely device not ready or wrong service)")
-                                // Try to get device info without binding as fallback
-                                Handler(Looper.getMainLooper()).postDelayed({
-                                    getDeviceInfoDirectly(deviceApi, result)
-                                }, 1000) // 1 second delay
-                            }
-                            else -> {
-                                println("BluetoothPlugin: Bind failed with unknown result $bindResult, trying to get device info without bind...")
-                                // Try to get device info without binding as fallback
-                                Handler(Looper.getMainLooper()).postDelayed({
-                                    getDeviceInfoDirectly(deviceApi, result)
-                                }, 1000) // 1 second delay
-                            }
-                        }
-                    }
-                }
-                
-                try {
-                    deviceApi.getBindState { isBound ->
-                        println("BluetoothPlugin: Bind state check callback received: $isBound")
-                        // Cancel timeout since we got a response
-                        bindStateTimeout.removeCallbacks(bindStateTimeoutRunnable)
-                        
-                        mainHandler.post {
-                            if (isBound == true) {
-                                println("BluetoothPlugin: Device is already bound, getting info directly...")
-                                // Device is already bound, get info directly
-                                getDeviceInfoDirectly(deviceApi, result)
-                            } else {
-                                println("BluetoothPlugin: Device is not bound, attempting to bind...")
-                                // Device is not bound, try to bind first
-                                deviceApi.bind { bindResult ->
-                                    println("BluetoothPlugin: Bind callback result: $bindResult")
-                                    if (bindResult == 0) {
-                                        println("BluetoothPlugin: Bind successful, getting device info...")
-                                        // Delay before getting info
-                                        Handler(Looper.getMainLooper()).postDelayed({
-                                            getDeviceInfoDirectly(deviceApi, result)
-                                        }, 2000) // 2 second delay after bind
-                                    } else {
-                                        println("BluetoothPlugin: Bind failed with result $bindResult, trying to get device info without bind...")
-                                        // Try to get device info without binding as fallback
-                                        Handler(Looper.getMainLooper()).postDelayed({
-                                            getDeviceInfoDirectly(deviceApi, result)
-                                        }, 1000) // 1 second delay
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    println("BluetoothPlugin: getBindState call completed")
-                } catch (e: Exception) {
-                    println("BluetoothPlugin: Error calling getBindState: ${e.message}")
-                    e.printStackTrace()
-                    // Cancel timeout and proceed with bind attempt
-                    bindStateTimeout.removeCallbacks(bindStateTimeoutRunnable)
-                    bindStateTimeoutRunnable.run()
-                }
-                
-                // Set timeout for bind state check (3 seconds)
-                bindStateTimeout.postDelayed(bindStateTimeoutRunnable, 3000)
+                // Just get device info directly - no binding logic here
+                getDeviceInfoDirectly(deviceApi, result)
             } catch (e: Exception) {
                 println("BluetoothPlugin: Error in getConnectedDevice: ${e.message}")
                 e.printStackTrace()
@@ -938,6 +817,24 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
         when (requestCode) {
             REQUEST_ENABLE_BT -> {
                 sendBluetoothState()
+                return true
+            }
+            REQUEST_PERMISSIONS -> {
+                println("BluetoothPlugin: Permission request result received")
+                val allPermissionsGranted = hasRequiredPermissions()
+                println("BluetoothPlugin: Permission request result - all granted: $allPermissionsGranted")
+                
+                // If we have a pending scan request and permissions are now granted, start scanning
+                if (allPermissionsGranted && pendingScanRequest != null) {
+                    println("BluetoothPlugin: Permissions granted, starting pending scan")
+                    val savedRequest = pendingScanRequest
+                    pendingScanRequest = null
+                    startScan(savedRequest!!)
+                } else if (pendingScanRequest != null) {
+                    println("BluetoothPlugin: Permissions denied, failing pending scan")
+                    pendingScanRequest?.error("PERMISSION_ERROR", "Required permissions not granted", null)
+                    pendingScanRequest = null
+                }
                 return true
             }
         }
@@ -1159,73 +1056,10 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                     return
                 }
 
-                println("BluetoothPlugin: Device API obtained, checking bind state first...")
+                println("BluetoothPlugin: Device API obtained, getting device info directly...")
                 
-                // First check if device is already bound
-                println("BluetoothPlugin: About to call getBindState...")
-                
-                // Add timeout for bind state check
-                val bindStateTimeout = Handler(Looper.getMainLooper())
-                val bindStateTimeoutRunnable = Runnable {
-                    println("BluetoothPlugin: Bind state check timeout, proceeding with bind attempt...")
-                    // Timeout occurred, try to bind anyway
-                    deviceApi.bind { bindResult ->
-                        println("BluetoothPlugin: Bind callback result: $bindResult")
-                        when (bindResult) {
-                            0 -> {
-                                println("BluetoothPlugin: Bind successful (0), getting device info...")
-                                // Delay before getting info
-                                Handler(Looper.getMainLooper()).postDelayed({
-                                    getDeviceInfoDirectly(deviceApi, result)
-                                }, 2000) // 2 second delay after bind
-                            }
-                            -1 -> {
-                                println("BluetoothPlugin: Bind failed with result -1 (likely device not ready or wrong service)")
-                                // Try to get device info without binding as fallback
-                                Handler(Looper.getMainLooper()).postDelayed({
-                                    getDeviceInfoDirectly(deviceApi, result)
-                                }, 1000) // 1 second delay
-                            }
-                            else -> {
-                                println("BluetoothPlugin: Bind failed with unknown result $bindResult, trying to get device info without bind...")
-                                // Try to get device info without binding as fallback
-                                Handler(Looper.getMainLooper()).postDelayed({
-                                    getDeviceInfoDirectly(deviceApi, result)
-                                }, 1000) // 1 second delay
-                            }
-                        }
-                    }
-                }
-                
-                try {
-                    deviceApi.getBindState { isBound ->
-                        println("BluetoothPlugin: Bind state check callback received: $isBound")
-                        // Cancel timeout since we got a response
-                        bindStateTimeout.removeCallbacks(bindStateTimeoutRunnable)
-                        
-                        mainHandler.post {
-                            if (isBound == true) {
-                                println("BluetoothPlugin: Device is already bound, getting info directly...")
-                                // Device is already bound, get info directly
-                                getDeviceInfoDirectly(deviceApi, result)
-                            } else {
-                                println("BluetoothPlugin: Device is not bound, attempting to bind...")
-                                // Device is not bound, try to bind first with retry mechanism
-                                attemptBindWithRetry(deviceApi, result, 3) // Retry up to 3 times
-                            }
-                        }
-                    }
-                    println("BluetoothPlugin: getBindState call completed")
-                } catch (e: Exception) {
-                    println("BluetoothPlugin: Error calling getBindState: ${e.message}")
-                    e.printStackTrace()
-                    // Cancel timeout and proceed with bind attempt
-                    bindStateTimeout.removeCallbacks(bindStateTimeoutRunnable)
-                    bindStateTimeoutRunnable.run()
-                }
-                
-                // Set timeout for bind state check (3 seconds)
-                bindStateTimeout.postDelayed(bindStateTimeoutRunnable, 3000)
+                // Just get device info directly - no binding logic here
+                getDeviceInfoDirectly(deviceApi, result)
             } catch (e: Exception) {
                 println("BluetoothPlugin: Error in refreshDeviceInfo: ${e.message}")
                 e.printStackTrace()
@@ -1354,45 +1188,6 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
         }
     }
 
-    private fun attemptBindWithRetry(deviceApi: DeviceApi, result: Result, retryCount: Int) {
-        println("BluetoothPlugin: Attempting bind (attempt ${4 - retryCount}/3)")
-        
-        deviceApi.bind { bindResult ->
-            println("BluetoothPlugin: Bind callback result: $bindResult")
-            when (bindResult) {
-                0 -> {
-                    println("BluetoothPlugin: Bind successful (0), getting device info...")
-                    // Delay before getting info
-                    Handler(Looper.getMainLooper()).postDelayed({
-                        getDeviceInfoDirectly(deviceApi, result)
-                    }, 2000) // 2 second delay after bind
-                }
-                -1 -> {
-                    if (retryCount > 1) {
-                        println("BluetoothPlugin: Bind failed with result -1, retrying in 2 seconds...")
-                        // Wait 2 seconds before retrying
-                        Handler(Looper.getMainLooper()).postDelayed({
-                            attemptBindWithRetry(deviceApi, result, retryCount - 1)
-                        }, 2000)
-                    } else {
-                        println("BluetoothPlugin: Bind failed after all retries, trying to get device info without bind...")
-                        // Try to get device info without binding as fallback
-                        Handler(Looper.getMainLooper()).postDelayed({
-                            getDeviceInfoDirectly(deviceApi, result)
-                        }, 1000) // 1 second delay
-                    }
-                }
-                else -> {
-                    println("BluetoothPlugin: Bind failed with unknown result $bindResult, trying to get device info without bind...")
-                    // Try to get device info without binding as fallback
-                    Handler(Looper.getMainLooper()).postDelayed({
-                        getDeviceInfoDirectly(deviceApi, result)
-                    }, 1000) // 1 second delay
-                }
-            }
-        }
-    }
-
     private fun ensureSDKRegistration(): DeviceApi? {
         try {
             // First check if the SDK is initialized
@@ -1416,63 +1211,252 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             return null
         }
     }
-    
-    // Background Service Methods
-    private fun startBackgroundService(call: MethodCall, result: Result) {
+
+    private fun checkExistingConnection() {
         try {
-            val deviceId = call.argument<String>("deviceId")
-            val deviceName = call.argument<String>("deviceName")
+            println("BluetoothPlugin: Checking for existing connection...")
             
-            if (deviceId == null) {
-                result.error("INVALID_ARGUMENT", "Device ID is required", null)
+            // First check if background service has active connection
+            if (BluetoothBackgroundService.isRunning() && 
+                BluetoothBackgroundService.getConnectedDevice() != null) {
+                
+                val backgroundDeviceId = BluetoothBackgroundService.getConnectedDevice()
+                println("BluetoothPlugin: Background service has active connection to: $backgroundDeviceId")
+                connectedDevice = backgroundDeviceId
+                sendConnectionState("connected")
+            } else {
+                println("BluetoothPlugin: No active background service connection found")
+                
+                // Check if we have a bound device in SharedPreferences
+                val boundDeviceId = getBoundDeviceIdFromPreferences()
+                if (boundDeviceId != null) {
+                    println("BluetoothPlugin: Found bound device in preferences: $boundDeviceId")
+                    
+                    // Start SDK immediately for bound device
+                    try {
+                        val manager = NexRingManager.get()
+                        manager.registerRingService()
+                        println("BluetoothPlugin: SDK started for bound device on app startup")
+                        
+                        // Set the connected device so it's ready
+                        connectedDevice = boundDeviceId
+                        sendConnectionState("connected")
+                        
+                    } catch (e: Exception) {
+                        println("BluetoothPlugin: Error starting SDK for bound device: ${e.message}")
+                    }
+                } else {
+                    println("BluetoothPlugin: No bound device found in preferences")
+                }
+            }
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error in checkExistingConnection: ${e.message}")
+            e.printStackTrace()
+        }
+    }
+
+    private fun getBoundDeviceIdFromPreferences(): String? {
+        val sharedPreferences = context.getSharedPreferences("LinkHealthPrefs", Context.MODE_PRIVATE)
+        return sharedPreferences.getString("boundDeviceId", null)
+    }
+    
+    private fun storeBoundDeviceIdInPreferences(deviceId: String) {
+        try {
+            val sharedPreferences = context.getSharedPreferences("LinkHealthPrefs", Context.MODE_PRIVATE)
+            val editor = sharedPreferences.edit()
+            editor.putString("boundDeviceId", deviceId)
+            editor.putLong("bindingTimestamp", System.currentTimeMillis())
+            editor.apply()
+            println("BluetoothPlugin: Stored bound device ID in preferences: $deviceId")
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error storing bound device ID: ${e.message}")
+        }
+    }
+    
+    private fun disconnectDevice(result: Result) {
+        println("BluetoothPlugin: Disconnect device command requested")
+        try {
+            // Disconnect from GATT but keep binding state
+            disconnectGatt()
+            connectedDevice = null
+            sendConnectionState("disconnected")
+            
+            println("BluetoothPlugin: Device disconnected temporarily")
+            result.success(true)
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error in disconnect device: ${e.message}")
+            e.printStackTrace()
+            result.error("DISCONNECT_ERROR", "Failed to disconnect device", e.message)
+        }
+    }
+    
+    private fun forgetDevice(result: Result) {
+        println("BluetoothPlugin: Forget device command requested")
+        try {
+            // First disconnect from device
+            disconnectGatt()
+            
+            // Unbind device using SDK
+            try {
+                val deviceApi = ensureSDKRegistration()
+                if (deviceApi != null) {
+                    println("BluetoothPlugin: Calling deviceApi.unbind()...")
+                    deviceApi.unbind { unbindResult ->
+                        println("BluetoothPlugin: Unbind callback result: $unbindResult")
+                        if (unbindResult == 0) {
+                            println("BluetoothPlugin: Device unbound successfully")
+                        } else {
+                            println("BluetoothPlugin: Device unbind failed with result: $unbindResult")
+                        }
+                    }
+                } else {
+                    println("BluetoothPlugin: Could not obtain deviceApi for unbind")
+                }
+            } catch (e: Exception) {
+                println("BluetoothPlugin: SDK not available for unbind: ${e.message}")
+            }
+            
+            // Clear binding state from SharedPreferences
+            clearBoundDeviceFromPreferences()
+            
+            // Clear device data
+            connectedDevice = null
+            sendConnectionState("disconnected")
+            
+            println("BluetoothPlugin: Device forgotten successfully")
+            result.success(true)
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error in forget device: ${e.message}")
+            e.printStackTrace()
+            result.error("FORGET_ERROR", "Failed to forget device", e.message)
+        }
+    }
+    
+    private fun clearBoundDeviceFromPreferences() {
+        try {
+            val sharedPreferences = context.getSharedPreferences("LinkHealthPrefs", Context.MODE_PRIVATE)
+            val editor = sharedPreferences.edit()
+            editor.remove("boundDeviceId")
+            editor.remove("bindingTimestamp")
+            editor.apply()
+            println("BluetoothPlugin: Cleared bound device from preferences")
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error clearing bound device from preferences: ${e.message}")
+        }
+    }
+    
+    private fun startBatteryMonitoring(result: Result) {
+        println("BluetoothPlugin: Starting battery monitoring")
+        try {
+            if (isMonitoringBattery) {
+                println("BluetoothPlugin: Battery monitoring already active")
+                result.success(true)
                 return
             }
             
-            println("BluetoothPlugin: Starting background service for device: $deviceId")
-            
-            val intent = Intent(context, BluetoothBackgroundService::class.java).apply {
-                action = BluetoothBackgroundService.ACTION_START_SERVICE
-                putExtra(BluetoothBackgroundService.EXTRA_DEVICE_ID, deviceId)
-                putExtra(BluetoothBackgroundService.EXTRA_DEVICE_NAME, deviceName)
+            if (connectedDevice == null) {
+                println("BluetoothPlugin: No connected device for battery monitoring")
+                result.success(false)
+                return
             }
             
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            isMonitoringBattery = true
+            batteryMonitorHandler = Handler(Looper.getMainLooper())
+            batteryMonitorRunnable = object : Runnable {
+                override fun run() {
+                    if (isMonitoringBattery && connectedDevice != null) {
+                        // Get battery info and send to Flutter
+                        try {
+                            val deviceApi = ensureSDKRegistration()
+                            if (deviceApi != null) {
+                                deviceApi.getBatteryInfo { batteryInfo ->
+                                    if (batteryInfo != null) {
+                                        println("BluetoothPlugin: Battery monitoring update - Level: ${batteryInfo.level}, State: ${batteryInfo.state}")
+                                        
+                                        // Send battery update to Flutter via connection channel
+                                        val batteryData = mapOf(
+                                            "type" to "batteryUpdate",
+                                            "deviceId" to connectedDevice,
+                                            "batteryLevel" to (batteryInfo.level ?: -1),
+                                            "batteryState" to (batteryInfo.state ?: -1),
+                                            "voltage" to (batteryInfo.voltage ?: -1)
+                                        )
+                                        
+                                        mainHandler.post {
+                                            connectionEventSink?.success(batteryData)
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (e: Exception) {
+                            println("BluetoothPlugin: Error in battery monitoring: ${e.message}")
+                        }
+                        
+                        // Schedule next check (every 30 seconds)
+                        if (isMonitoringBattery) {
+                            batteryMonitorHandler?.postDelayed(this, 30000)
+                        }
+                    }
+                }
             }
             
+            // Start monitoring
+            batteryMonitorHandler?.post(batteryMonitorRunnable!!)
+            
+            println("BluetoothPlugin: Battery monitoring started")
             result.success(true)
         } catch (e: Exception) {
-            println("BluetoothPlugin: Error starting background service: ${e.message}")
-            result.error("SERVICE_START_ERROR", "Failed to start background service", e.message)
+            println("BluetoothPlugin: Error starting battery monitoring: ${e.message}")
+            result.error("BATTERY_MONITOR_ERROR", "Failed to start battery monitoring", e.message)
         }
     }
     
-    private fun stopBackgroundService(result: Result) {
+    private fun stopBatteryMonitoring(result: Result) {
+        println("BluetoothPlugin: Stopping battery monitoring")
         try {
-            println("BluetoothPlugin: Stopping background service")
-            
-            val intent = Intent(context, BluetoothBackgroundService::class.java).apply {
-                action = BluetoothBackgroundService.ACTION_STOP_SERVICE
+            isMonitoringBattery = false
+            batteryMonitorRunnable?.let { runnable ->
+                batteryMonitorHandler?.removeCallbacks(runnable)
             }
+            batteryMonitorHandler = null
+            batteryMonitorRunnable = null
             
-            context.stopService(intent)
+            println("BluetoothPlugin: Battery monitoring stopped")
             result.success(true)
         } catch (e: Exception) {
-            println("BluetoothPlugin: Error stopping background service: ${e.message}")
-            result.error("SERVICE_STOP_ERROR", "Failed to stop background service", e.message)
+            println("BluetoothPlugin: Error stopping battery monitoring: ${e.message}")
+            result.error("BATTERY_MONITOR_ERROR", "Failed to stop battery monitoring", e.message)
         }
     }
     
-    private fun isBackgroundServiceRunning(result: Result) {
+    fun onAppDestroy() {
+        println("BluetoothPlugin: App is being destroyed, cleaning up...")
         try {
-            val isRunning = BluetoothBackgroundService.isRunning()
-            println("BluetoothPlugin: Background service running: $isRunning")
-            result.success(isRunning)
+            // Stop battery monitoring
+            isMonitoringBattery = false
+            batteryMonitorRunnable?.let { runnable ->
+                batteryMonitorHandler?.removeCallbacks(runnable)
+            }
+            batteryMonitorHandler = null
+            batteryMonitorRunnable = null
+            
+            // Clean up any resources
+            bluetoothGatt?.close()
+            bluetoothGatt = null
+            connectedDevice = null
+            
+            // Stop any ongoing scans
+            try {
+                stopScan(object : Result {
+                    override fun success(result: Any?) {}
+                    override fun error(code: String, message: String?, details: Any?) {}
+                    override fun notImplemented() {}
+                })
+            } catch (e: Exception) {
+                println("BluetoothPlugin: Error stopping scan on destroy: ${e.message}")
+            }
         } catch (e: Exception) {
-            println("BluetoothPlugin: Error checking background service status: ${e.message}")
-            result.error("SERVICE_CHECK_ERROR", "Failed to check background service status", e.message)
+            println("BluetoothPlugin: Error in onAppDestroy: ${e.message}")
         }
     }
 } 

@@ -25,4 +25,11 @@ class MainActivity : FlutterActivity() {
         // Pass permission results to the Bluetooth plugin
         bluetoothPlugin?.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
+    
+    override fun onDestroy() {
+        super.onDestroy()
+        
+        // Clean up Bluetooth plugin when app is being destroyed
+        bluetoothPlugin?.onAppDestroy()
+    }
 }

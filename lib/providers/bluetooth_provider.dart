@@ -1,9 +1,11 @@
 import 'package:flutter/foundation.dart';
 import 'dart:io';
 import '../services/bluetooth_service.dart';
+import '../services/binding_service.dart';
 
 class BluetoothProvider extends ChangeNotifier {
   final BluetoothService _bluetoothService = BluetoothService();
+  final BindingService _bindingService = BindingService();
 
   // State variables
   BluetoothState _bluetoothState = BluetoothState.unknown;
@@ -20,6 +22,8 @@ class BluetoothProvider extends ChangeNotifier {
   int? _deviceColor;
   int? _deviceChargingMode;
   int? _deviceBatteryState;
+  bool _isDeviceBound = false;
+  String? _boundDeviceId;
 
   // Getters
   BluetoothState get bluetoothState => _bluetoothState;
@@ -39,6 +43,8 @@ class BluetoothProvider extends ChangeNotifier {
   int? get deviceColor => _deviceColor;
   int? get deviceChargingMode => _deviceChargingMode;
   int? get deviceBatteryState => _deviceBatteryState;
+  bool get isDeviceBound => _isDeviceBound;
+  String? get boundDeviceId => _boundDeviceId;
   BluetoothService get bluetoothService =>
       _bluetoothService; // Expose for testing
 
@@ -80,6 +86,19 @@ class BluetoothProvider extends ChangeNotifier {
     // Only check if permissions are already granted, don't request them
     if (_isInitialized) {
       await checkPermissionsOnly();
+
+      // Check for existing binding first (fast check)
+      await checkExistingBinding();
+
+      // Only do expensive operations after splash screen
+      // Check if we're already connected to a device (from background service)
+      await checkExistingConnection();
+
+      // If we have a bound device but no active connection, try to reconnect in background
+      if (_isDeviceBound && _boundDeviceId != null && !isConnected) {
+        // Don't block initialization with reconnection - do it in background
+        _attemptReconnectInBackground();
+      }
     }
 
     notifyListeners();
@@ -106,6 +125,200 @@ class BluetoothProvider extends ChangeNotifier {
       }
       return false;
     }
+  }
+
+  /// Check if we're already connected to a device (from background service)
+  Future<void> checkExistingConnection() async {
+    try {
+      final connectionState = await _bluetoothService.getConnectionState();
+      if (connectionState != null) {
+        final state = connectionState['state'] as String?;
+        final deviceId = connectionState['deviceId'] as String?;
+        final deviceName = connectionState['deviceName'] as String?;
+
+        print(
+          'BluetoothProvider: Existing connection state: $state, device: $deviceId',
+        );
+
+        if (state == 'connected' && deviceId != null) {
+          _connectedDeviceId = deviceId;
+          _connectedDeviceName = deviceName;
+          _connectionState = ConnectionState.connected;
+
+          // Try to get device info
+          await refreshConnectedDeviceInfo();
+
+          print(
+            'BluetoothProvider: Restored connection to device: $deviceName ($deviceId)',
+          );
+        }
+      }
+    } catch (e) {
+      print('BluetoothProvider: Error checking existing connection: $e');
+    }
+  }
+
+  /// Check for existing binding state
+  Future<void> checkExistingBinding() async {
+    try {
+      final bindingInfo = await _bindingService.getBindingInfo();
+      if (bindingInfo != null) {
+        _boundDeviceId = bindingInfo['deviceId'] as String?;
+        _isDeviceBound = true;
+        print(
+          'BluetoothProvider: Found existing binding for device: $_boundDeviceId',
+        );
+        notifyListeners();
+      } else {
+        _isDeviceBound = false;
+        _boundDeviceId = null;
+        print('BluetoothProvider: No existing binding found');
+      }
+    } catch (e) {
+      print('BluetoothProvider: Error checking existing binding: $e');
+    }
+  }
+
+  /// Attempt to reconnect to a bound device
+  Future<void> attemptReconnectToBoundDevice() async {
+    if (!_isInitialized || _boundDeviceId == null || isConnected) {
+      return;
+    }
+
+    print(
+      'BluetoothProvider: Attempting to reconnect to bound device: $_boundDeviceId',
+    );
+
+    try {
+      // First check if we have permissions
+      final hasPermissions = await checkPermissionsOnly();
+      if (!hasPermissions) {
+        print('BluetoothProvider: No permissions, cannot reconnect');
+        return;
+      }
+
+      // Start scanning to find the bound device
+      _isScanning = true;
+      notifyListeners();
+
+      final scanSuccess = await _bluetoothService.startScan();
+      if (!scanSuccess) {
+        print('BluetoothProvider: Failed to start scan for reconnection');
+        _isScanning = false;
+        notifyListeners();
+        return;
+      }
+
+      // Wait for the device to be discovered
+      bool deviceFound = false;
+      int attempts = 0;
+      const maxAttempts = 30; // 30 seconds timeout
+
+      while (!deviceFound && attempts < maxAttempts) {
+        await Future.delayed(const Duration(seconds: 1));
+        attempts++;
+
+        // Check if the bound device is in discovered devices
+        final boundDevice = _discoveredDevices.firstWhere(
+          (device) => device.id == _boundDeviceId,
+          orElse: () => BluetoothDevice(
+            id: '',
+            name: '',
+            rssi: -100,
+            isConnectable: false,
+          ),
+        );
+
+        if (boundDevice.id.isNotEmpty) {
+          deviceFound = true;
+          print('BluetoothProvider: Found bound device: ${boundDevice.name}');
+
+          // Stop scanning
+          await _bluetoothService.stopScan();
+          _isScanning = false;
+          notifyListeners();
+
+          // Attempt to connect using native method first
+          final connectSuccess = await _bluetoothService
+              .attemptReconnectToBoundDevice(boundDevice.id);
+
+          if (connectSuccess) {
+            _connectedDeviceId = boundDevice.id;
+            _connectedDeviceName = boundDevice.name;
+            _connectionState = ConnectionState.connected;
+
+            print(
+              'BluetoothProvider: Successfully reconnected to bound device: ${boundDevice.name}',
+            );
+
+            // Wait for connection to stabilize
+            await Future.delayed(const Duration(seconds: 2));
+
+            // Refresh device info
+            await refreshConnectedDeviceInfo();
+
+            // Start background service
+            await startBackgroundService();
+
+            notifyListeners();
+          } else {
+            // Fallback to regular connect method
+            print(
+              'BluetoothProvider: Native reconnection failed, trying regular connect...',
+            );
+            final fallbackSuccess = await _bluetoothService.connect(
+              boundDevice.id,
+            );
+            if (fallbackSuccess) {
+              _connectedDeviceId = boundDevice.id;
+              _connectedDeviceName = boundDevice.name;
+              _connectionState = ConnectionState.connected;
+
+              print(
+                'BluetoothProvider: Successfully reconnected using fallback method: ${boundDevice.name}',
+              );
+
+              // Wait for connection to stabilize
+              await Future.delayed(const Duration(seconds: 2));
+
+              // Refresh device info
+              await refreshConnectedDeviceInfo();
+
+              // Start background service
+              await startBackgroundService();
+
+              notifyListeners();
+            } else {
+              print('BluetoothProvider: Failed to reconnect to bound device');
+            }
+          }
+          break;
+        }
+      }
+
+      if (!deviceFound) {
+        print(
+          'BluetoothProvider: Bound device not found after $maxAttempts seconds',
+        );
+        await _bluetoothService.stopScan();
+        _isScanning = false;
+        notifyListeners();
+      }
+    } catch (e) {
+      print('BluetoothProvider: Error during reconnection attempt: $e');
+      _isScanning = false;
+      notifyListeners();
+    }
+  }
+
+  /// Attempt to reconnect to bound device in background (non-blocking)
+  void _attemptReconnectInBackground() {
+    Future.delayed(const Duration(seconds: 2), () async {
+      if (_boundDeviceId != null && !isConnected) {
+        print('BluetoothProvider: Starting background reconnection...');
+        await attemptReconnectToBoundDevice();
+      }
+    });
   }
 
   /// Check if Bluetooth is available and request permissions if needed
@@ -223,8 +436,32 @@ class BluetoothProvider extends ChangeNotifier {
       await Future.delayed(const Duration(seconds: 2));
       await refreshConnectedDeviceInfo();
 
+      // Check if device is already bound using native method
+      final isBound = await _bluetoothService.checkDeviceBindingState();
+      if (!isBound) {
+        // Try to bind the device
+        print('BluetoothProvider: Device not bound, attempting to bind...');
+        final bindSuccess = await _bluetoothService.bindDevice(
+          device.id,
+          device.name,
+        );
+        if (bindSuccess) {
+          _isDeviceBound = true;
+          _boundDeviceId = device.id;
+          print('BluetoothProvider: Device bound successfully');
+        } else {
+          print('BluetoothProvider: Failed to bind device');
+        }
+      } else {
+        _isDeviceBound = true;
+        _boundDeviceId = device.id;
+        print('BluetoothProvider: Device already bound');
+      }
+
       // Automatically start background service when connected
       await startBackgroundService();
+
+      notifyListeners();
     }
     return success;
   }
@@ -243,6 +480,63 @@ class BluetoothProvider extends ChangeNotifier {
       _connectedDeviceId = null;
       _connectedDeviceName = null;
       _connectedDeviceBattery = 0;
+      // Note: We don't unbind here - binding persists even when disconnected
+      notifyListeners();
+    }
+    return success;
+  }
+
+  /// Disconnect from device temporarily (keep binding state)
+  Future<bool> disconnectDevice() async {
+    if (!_isInitialized || !isConnected) {
+      return false;
+    }
+
+    print('BluetoothProvider: Temporarily disconnecting from device...');
+    final success = await _bluetoothService.disconnectDevice();
+    if (success) {
+      _connectedDeviceId = null;
+      _connectedDeviceName = null;
+      _connectedDeviceBattery = 0;
+      _connectionState = ConnectionState.disconnected;
+
+      // Stop background service
+      await stopBackgroundService();
+
+      notifyListeners();
+      print(
+        'BluetoothProvider: Device disconnected temporarily (binding preserved)',
+      );
+    }
+    return success;
+  }
+
+  /// Forget device completely (unbind and clear all data)
+  Future<bool> forgetDevice() async {
+    if (!_isInitialized) {
+      return false;
+    }
+
+    print('BluetoothProvider: Forgetting device completely...');
+
+    // First disconnect if connected
+    if (isConnected) {
+      await disconnectDevice();
+    }
+
+    // Forget device on native side (unbinds and clears SharedPreferences)
+    final success = await _bluetoothService.forgetDevice();
+    if (success) {
+      // Clear all local state
+      _isDeviceBound = false;
+      _boundDeviceId = null;
+      _connectedDeviceId = null;
+      _connectedDeviceName = null;
+      _connectedDeviceBattery = 0;
+      _connectionState = ConnectionState.disconnected;
+
+      notifyListeners();
+      print('BluetoothProvider: Device forgotten successfully');
     }
     return success;
   }
@@ -387,7 +681,31 @@ class BluetoothProvider extends ChangeNotifier {
     if (!_isInitialized || !isConnected) {
       return;
     }
-    await _bluetoothService.bindNewDevice();
+
+    final success = await _bluetoothService.bindDevice(
+      _connectedDeviceId!,
+      _connectedDeviceName!,
+    );
+    if (success) {
+      _isDeviceBound = true;
+      _boundDeviceId = _connectedDeviceId;
+      print('BluetoothProvider: Device manually bound');
+      notifyListeners();
+    }
+  }
+
+  Future<void> unbindDevice() async {
+    if (!_isInitialized || !isConnected) {
+      return;
+    }
+
+    final success = await _bluetoothService.unbindDevice();
+    if (success) {
+      _isDeviceBound = false;
+      _boundDeviceId = null;
+      print('BluetoothProvider: Device manually unbound');
+      notifyListeners();
+    }
   }
 
   Future<void> checkFirmwareUpdate() async {

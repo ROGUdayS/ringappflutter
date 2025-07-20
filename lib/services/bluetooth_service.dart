@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/services.dart';
+import 'binding_service.dart';
 
 enum BluetoothState {
   unknown,
@@ -70,6 +71,9 @@ class BluetoothService {
     'bluetooth_connection',
   );
 
+  // Binding service for persistent binding state
+  final BindingService _bindingService = BindingService();
+
   // Stream controllers
   final StreamController<BluetoothState> _bluetoothStateController =
       StreamController<BluetoothState>.broadcast();
@@ -137,11 +141,25 @@ class BluetoothService {
       }
     });
 
-    // Listen to connection state changes
+    // Listen to connection state changes and battery updates
     _connectionChannel.receiveBroadcastStream().listen((dynamic event) {
-      final state = _parseConnectionState(event);
-      _currentConnectionState = state;
-      _connectionStateController.add(state);
+      if (event is Map && event['type'] == 'batteryUpdate') {
+        // Handle battery update
+        final batteryLevel = event['batteryLevel'] as int?;
+        final batteryState = event['batteryState'] as int?;
+        final deviceId = event['deviceId'] as String?;
+
+        print(
+          'BluetoothService: Battery update - Level: $batteryLevel%, State: $batteryState, Device: $deviceId',
+        );
+
+        // You can add a battery update stream here if needed
+        // For now, we'll just log it
+      } else {
+        final state = _parseConnectionState(event);
+        _currentConnectionState = state;
+        _connectionStateController.add(state);
+      }
     });
   }
 
@@ -195,6 +213,28 @@ class BluetoothService {
     } catch (e) {
       print('Error initializing Bluetooth service: $e');
       return false;
+    }
+  }
+
+  /// Get current connection state
+  Future<Map<String, dynamic>?> getConnectionState() async {
+    try {
+      if (Platform.isAndroid) {
+        final result = await _channel.invokeMethod('getConnectionState');
+        if (result is Map) {
+          // Convert Map<Object?, Object?> to Map<String, dynamic>
+          final Map<String, dynamic> convertedMap = {};
+          result.forEach((key, value) {
+            convertedMap[key.toString()] = value;
+          });
+          return convertedMap;
+        }
+        return null;
+      }
+      return null;
+    } catch (e) {
+      print('Error getting connection state: $e');
+      return null;
     }
   }
 
@@ -346,6 +386,82 @@ class BluetoothService {
     }
   }
 
+  /// Disconnect from device temporarily (keep binding state)
+  Future<bool> disconnectDevice() async {
+    try {
+      if (Platform.isAndroid) {
+        final result = await _channel.invokeMethod('disconnectDevice');
+        return result ?? false;
+      } else if (Platform.isIOS) {
+        final result = await _channel.invokeMethod('disconnectDevice');
+        return result ?? false;
+      }
+      return false;
+    } catch (e) {
+      print('Error disconnecting device: $e');
+      return false;
+    }
+  }
+
+  /// Forget device completely (unbind and clear all data)
+  Future<bool> forgetDevice() async {
+    try {
+      if (Platform.isAndroid) {
+        final result = await _channel.invokeMethod('forgetDevice');
+        if (result == true) {
+          // Also clear Flutter-side binding data
+          await _bindingService.unbindDevice();
+        }
+        return result ?? false;
+      } else if (Platform.isIOS) {
+        final result = await _channel.invokeMethod('forgetDevice');
+        if (result == true) {
+          // Also clear Flutter-side binding data
+          await _bindingService.unbindDevice();
+        }
+        return result ?? false;
+      }
+      return false;
+    } catch (e) {
+      print('Error forgetting device: $e');
+      return false;
+    }
+  }
+
+  /// Start real-time battery monitoring
+  Future<bool> startBatteryMonitoring() async {
+    try {
+      if (Platform.isAndroid) {
+        final result = await _channel.invokeMethod('startBatteryMonitoring');
+        return result ?? false;
+      } else if (Platform.isIOS) {
+        final result = await _channel.invokeMethod('startBatteryMonitoring');
+        return result ?? false;
+      }
+      return false;
+    } catch (e) {
+      print('Error starting battery monitoring: $e');
+      return false;
+    }
+  }
+
+  /// Stop real-time battery monitoring
+  Future<bool> stopBatteryMonitoring() async {
+    try {
+      if (Platform.isAndroid) {
+        final result = await _channel.invokeMethod('stopBatteryMonitoring');
+        return result ?? false;
+      } else if (Platform.isIOS) {
+        final result = await _channel.invokeMethod('stopBatteryMonitoring');
+        return result ?? false;
+      }
+      return false;
+    } catch (e) {
+      print('Error stopping battery monitoring: $e');
+      return false;
+    }
+  }
+
   /// Get connected device information
   Future<Map<String, dynamic>?> getConnectedDevice() async {
     try {
@@ -460,6 +576,98 @@ class BluetoothService {
       }
     } catch (e) {
       print('Error binding new device: $e');
+    }
+  }
+
+  /// Check if device is bound
+  Future<bool> isDeviceBound(String deviceId) async {
+    return await _bindingService.isDeviceBound(deviceId);
+  }
+
+  /// Get bound device information
+  Future<Map<String, dynamic>?> getBoundDeviceInfo() async {
+    return await _bindingService.getBindingInfo();
+  }
+
+  /// Bind device and persist binding state
+  Future<bool> bindDevice(String deviceId, String deviceName) async {
+    try {
+      // First try to bind via native SDK
+      if (Platform.isAndroid) {
+        await _channel.invokeMethod('bindNewDevice');
+      } else if (Platform.isIOS) {
+        await _channel.invokeMethod('bindNewDevice');
+      }
+
+      // If successful, persist the binding state
+      await _bindingService.bindDevice(deviceId, deviceName);
+      print(
+        'BluetoothService: Device bound and binding state persisted: $deviceName ($deviceId)',
+      );
+      return true;
+    } catch (e) {
+      print('Error binding device: $e');
+      return false;
+    }
+  }
+
+  /// Unbind device and clear binding state
+  Future<bool> unbindDevice() async {
+    try {
+      // First try to unbind via native SDK
+      if (Platform.isAndroid) {
+        await _channel.invokeMethod('unbindDevice');
+      } else if (Platform.isIOS) {
+        await _channel.invokeMethod('unbindDevice');
+      }
+
+      // Clear the binding state
+      await _bindingService.unbindDevice();
+      print('BluetoothService: Device unbound and binding state cleared');
+      return true;
+    } catch (e) {
+      print('Error unbinding device: $e');
+      return false;
+    }
+  }
+
+  /// Check binding state on device
+  Future<bool> checkDeviceBindingState() async {
+    try {
+      if (Platform.isAndroid) {
+        final result = await _channel.invokeMethod('checkBindingState');
+        return result ?? false;
+      } else if (Platform.isIOS) {
+        final result = await _channel.invokeMethod('checkBindingState');
+        return result ?? false;
+      }
+      return false;
+    } catch (e) {
+      print('Error checking device binding state: $e');
+      return false;
+    }
+  }
+
+  /// Attempt to reconnect to a bound device
+  Future<bool> attemptReconnectToBoundDevice(String deviceId) async {
+    try {
+      if (Platform.isAndroid) {
+        final result = await _channel.invokeMethod(
+          'attemptReconnectToBoundDevice',
+          {'deviceId': deviceId},
+        );
+        return result ?? false;
+      } else if (Platform.isIOS) {
+        final result = await _channel.invokeMethod(
+          'attemptReconnectToBoundDevice',
+          {'deviceId': deviceId},
+        );
+        return result ?? false;
+      }
+      return false;
+    } catch (e) {
+      print('Error attempting to reconnect to bound device: $e');
+      return false;
     }
   }
 

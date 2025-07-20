@@ -120,6 +120,14 @@
         [self disconnect:result];
     } else if ([@"getConnectedDevice" isEqualToString:call.method]) {
         [self getConnectedDevice:result];
+    } else if ([@"bindNewDevice" isEqualToString:call.method]) {
+        [self bindNewDevice:result];
+    } else if ([@"unbindDevice" isEqualToString:call.method]) {
+        [self unbindDevice:result];
+    } else if ([@"checkBindingState" isEqualToString:call.method]) {
+        [self checkBindingState:result];
+    } else if ([@"attemptReconnectToBoundDevice" isEqualToString:call.method]) {
+        [self attemptReconnectToBoundDevice:call result:result];
     } else {
         result(FlutterMethodNotImplemented);
     }
@@ -283,6 +291,35 @@
     } else {
         result(nil);
     }
+}
+
+- (void)bindNewDevice:(FlutterResult)result {
+    // iOS implementation - for now just return success
+    // TODO: Implement actual binding logic when iOS SDK is available
+    NSLog(@"BluetoothPlugin: Bind new device command requested (iOS)");
+    result(@YES);
+}
+
+- (void)unbindDevice:(FlutterResult)result {
+    // iOS implementation - for now just return success
+    // TODO: Implement actual unbinding logic when iOS SDK is available
+    NSLog(@"BluetoothPlugin: Unbind device command requested (iOS)");
+    result(@YES);
+}
+
+- (void)checkBindingState:(FlutterResult)result {
+    // iOS implementation - for now just return false
+    // TODO: Implement actual binding state check when iOS SDK is available
+    NSLog(@"BluetoothPlugin: Check binding state command requested (iOS)");
+    result(@NO);
+}
+
+- (void)attemptReconnectToBoundDevice:(FlutterMethodCall*)call result:(FlutterResult)result {
+    // iOS implementation - for now just return false
+    // TODO: Implement actual reconnection logic when iOS SDK is available
+    NSString *deviceId = call.arguments[@"deviceId"];
+    NSLog(@"BluetoothPlugin: Attempt reconnect to bound device command requested (iOS) for device: %@", deviceId);
+    result(@NO);
 }
 
 #pragma mark - CBCentralManagerDelegate

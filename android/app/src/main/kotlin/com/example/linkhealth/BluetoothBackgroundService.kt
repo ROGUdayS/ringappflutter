@@ -2,6 +2,7 @@ package com.example.linkhealth
 
 import android.app.*
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
@@ -37,13 +38,21 @@ class BluetoothBackgroundService : Service() {
         const val EXTRA_DEVICE_NAME = "device_name"
         
         private var isServiceRunning = false
+        private var connectedDeviceId: String? = null
+        private var bluetoothGatt: BluetoothGatt? = null
         
         fun isRunning(): Boolean = isServiceRunning
+        
+        fun getConnectedDevice(): String? = connectedDeviceId
+        
+        fun getGattConnection(): BluetoothGatt? = bluetoothGatt
+        
+        fun isConnectionActive(): Boolean {
+            return isServiceRunning && bluetoothGatt != null && connectedDeviceId != null
+        }
     }
     
-    private var connectedDeviceId: String? = null
     private var connectedDeviceName: String? = null
-    private var bluetoothGatt: BluetoothGatt? = null
     private var bluetoothAdapter: BluetoothAdapter? = null
     private var reconnectHandler: Handler? = null
     private var reconnectRunnable: Runnable? = null
@@ -135,10 +144,11 @@ class BluetoothBackgroundService : Service() {
             
             val device = bluetoothAdapter!!.getRemoteDevice(connectedDeviceId)
             
-            // Connect with autoConnect = true for better stability
-            bluetoothGatt = device.connectGatt(this, true, gattCallback)
+            // Connect with autoConnect = true for better stability and persistence
+            // This ensures the connection persists even when the app is closed
+            bluetoothGatt = device.connectGatt(this, true, gattCallback, BluetoothDevice.TRANSPORT_LE)
             
-            Log.d(TAG, "GATT connection initiated")
+            Log.d(TAG, "GATT connection initiated with autoConnect=true")
             
         } catch (e: Exception) {
             Log.e(TAG, "Error establishing connection: ${e.message}")
@@ -248,12 +258,18 @@ class BluetoothBackgroundService : Service() {
     
     private fun cleanupBluetoothConnection() {
         try {
-            // Clean up GATT
-            bluetoothGatt?.let {
-                it.disconnect()
-                it.close()
+            // Only clean up if we're actually stopping the service
+            if (!isServiceRunning) {
+                Log.d(TAG, "Service stopping, cleaning up Bluetooth connection")
+                bluetoothGatt?.let {
+                    it.disconnect()
+                    it.close()
+                }
+                bluetoothGatt = null
+                connectedDeviceId = null
+            } else {
+                Log.d(TAG, "Service still running, keeping connection alive")
             }
-            bluetoothGatt = null
             
         } catch (e: Exception) {
             Log.e(TAG, "Error during connection cleanup: ${e.message}")
