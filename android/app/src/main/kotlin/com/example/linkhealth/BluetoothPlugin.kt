@@ -196,6 +196,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             "forgetDevice" -> forgetDevice(result)
             "startBatteryMonitoring" -> startBatteryMonitoring(result)
             "stopBatteryMonitoring" -> stopBatteryMonitoring(result)
+            "attemptReconnectToBoundDevice" -> attemptReconnectToBoundDevice(call, result)
             else -> result.notImplemented()
         }
     }
@@ -672,35 +673,42 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                                 NexRingManager.get().registerRingService()
                                 println("BluetoothPlugin: registerRingService called successfully")
                                 
-                                // Wait a bit for the SDK to initialize
-                                Handler(Looper.getMainLooper()).postDelayed({
-                                    try {
-                                        val deviceApi = NexRingManager.get().deviceApi()
-                                        println("BluetoothPlugin: Device API obtained successfully after manual setup")
-                                        
-                                        // Check if device is already bound
-                                        val boundDeviceId = getBoundDeviceIdFromPreferences()
-                                        if (boundDeviceId == connectedDevice) {
-                                            println("BluetoothPlugin: Device is already bound according to preferences")
-                                        } else {
-                                            println("BluetoothPlugin: Device not bound, attempting to bind during connection...")
-                                            // This is initial connection - bind the device
-                                            deviceApi.bind { bindResult ->
-                                                println("BluetoothPlugin: Connection-time bind callback result: $bindResult")
-                                                if (bindResult == 0) {
-                                                    println("BluetoothPlugin: Device bound successfully during connection")
-                                                    // Store binding state in SharedPreferences
+                                // Get device API immediately after setup
+                                try {
+                                    val deviceApi = NexRingManager.get().deviceApi()
+                                    println("BluetoothPlugin: Device API obtained successfully after manual setup")
+                                    
+                                    // Send connected state immediately
+                                    sendConnectionState("connected")
+                                    
+                                    // Check if device is already bound
+                                    val boundDeviceId = getBoundDeviceIdFromPreferences()
+                                    if (boundDeviceId != null && boundDeviceId == connectedDevice) {
+                                        println("BluetoothPlugin: Device is already bound according to preferences")
+                                    } else {
+                                        println("BluetoothPlugin: Device not bound, attempting to bind during connection...")
+                                        // This is initial connection - bind the device
+                                        deviceApi.bind { bindResult ->
+                                            println("BluetoothPlugin: Connection-time bind callback result: $bindResult")
+                                            if (bindResult == 0) {
+                                                println("BluetoothPlugin: Device bound successfully during connection")
+                                                // Store binding state in SharedPreferences
+                                                storeBoundDeviceIdInPreferences(connectedDevice ?: "")
+                                            } else {
+                                                println("BluetoothPlugin: Device binding failed during connection with result: $bindResult")
+                                                // If binding fails with -1, it might already be bound
+                                                if (bindResult == -1) {
+                                                    println("BluetoothPlugin: Binding failed with -1, device might already be bound")
+                                                    // Store binding state anyway since the device is connected
                                                     storeBoundDeviceIdInPreferences(connectedDevice ?: "")
-                                                } else {
-                                                    println("BluetoothPlugin: Device binding failed during connection with result: $bindResult")
                                                 }
                                             }
                                         }
-                                    } catch (e: Exception) {
-                                        println("BluetoothPlugin: Error during connection-time binding: ${e.message}")
-                                        e.printStackTrace()
                                     }
-                                }, 3000) // 3 second delay to ensure SDK is ready
+                                } catch (e: Exception) {
+                                    println("BluetoothPlugin: Error during connection-time setup: ${e.message}")
+                                    e.printStackTrace()
+                                }
                                 
                             } catch (e: Exception) {
                                 println("BluetoothPlugin: Error in manual SDK setup: ${e.message}")
@@ -809,7 +817,18 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
 
     private fun sendConnectionState(state: String) {
         mainHandler.post {
-            connectionEventSink?.success(state)
+            if (state == "ready_to_connect") {
+                // Send structured event for custom states
+                val event = mapOf(
+                    "type" to "connectionState",
+                    "state" to state,
+                    "deviceId" to connectedDevice
+                )
+                connectionEventSink?.success(event)
+            } else {
+                // Send simple string for standard states
+                connectionEventSink?.success(state)
+            }
         }
     }
 
@@ -1078,57 +1097,55 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             // Use a flag to prevent multiple result submissions
             var resultSubmitted = false
             
-            // Add timeout for battery info
-            val batteryTimeout = Handler(Looper.getMainLooper())
-            val batteryTimeoutRunnable = Runnable {
-                if (!resultSubmitted) {
-                    println("BluetoothPlugin: Battery info timeout, trying device info...")
-                    resultSubmitted = true
-                    deviceApi.getDeviceInfo { deviceInfo ->
-                        println("BluetoothPlugin: Device info callback received: $deviceInfo")
-                                            val deviceData = mapOf(
-                        "id" to connectedDevice,
-                        "battery" to -1,
-                        "batteryState" to -1,
-                        "firmwareVersion" to (deviceInfo.firmwareVersion ?: "Unknown"),
-                        "deviceSize" to (deviceInfo.productSize ?: -1),
-                        "deviceColor" to (deviceInfo.productColor ?: -1),
-                        "chargingMode" to (deviceInfo.chargingMode ?: -1)
-                    )
+            // Get device info first (faster)
+            deviceApi.getDeviceInfo { deviceInfo ->
+                println("BluetoothPlugin: Device info callback received: $deviceInfo")
+                
+                // Get battery info with shorter timeout
+                val batteryTimeout = Handler(Looper.getMainLooper())
+                val batteryTimeoutRunnable = Runnable {
+                    if (!resultSubmitted) {
+                        println("BluetoothPlugin: Battery info timeout, using device info only...")
+                        resultSubmitted = true
+                        val deviceData = mapOf(
+                            "id" to connectedDevice,
+                            "battery" to -1,
+                            "batteryState" to -1,
+                            "firmwareVersion" to (deviceInfo.firmwareVersion ?: "Unknown"),
+                            "deviceSize" to (deviceInfo.productSize ?: -1),
+                            "deviceColor" to (deviceInfo.productColor ?: -1),
+                            "chargingMode" to (deviceInfo.chargingMode ?: -1)
+                        )
                         println("BluetoothPlugin: Sending deviceData to Flutter (battery timeout): $deviceData")
                         result.success(deviceData)
                     }
                 }
-            }
-            
-            deviceApi.getBatteryInfo { batteryInfo ->
-                println("BluetoothPlugin: Battery info callback received: $batteryInfo")
-                // Cancel timeout since we got battery info
-                batteryTimeout.removeCallbacks(batteryTimeoutRunnable)
                 
-                if (!resultSubmitted) {
-                    deviceApi.getDeviceInfo { deviceInfo ->
-                        println("BluetoothPlugin: Device info callback received: $deviceInfo")
-                        if (!resultSubmitted) {
-                            resultSubmitted = true
-                                                val deviceData = mapOf(
-                        "id" to connectedDevice,
-                        "battery" to (batteryInfo.level ?: -1),
-                        "batteryState" to (batteryInfo.state ?: -1),
-                        "firmwareVersion" to (deviceInfo.firmwareVersion ?: "Unknown"),
-                        "deviceSize" to (deviceInfo.productSize ?: -1),
-                        "deviceColor" to (deviceInfo.productColor ?: -1),
-                        "chargingMode" to (deviceInfo.chargingMode ?: -1)
-                    )
-                            println("BluetoothPlugin: Sending deviceData to Flutter: $deviceData")
-                            result.success(deviceData)
-                        }
+                deviceApi.getBatteryInfo { batteryInfo ->
+                    println("BluetoothPlugin: Battery info callback received: $batteryInfo")
+                    // Cancel timeout since we got battery info
+                    batteryTimeout.removeCallbacks(batteryTimeoutRunnable)
+                    
+                    if (!resultSubmitted) {
+                        resultSubmitted = true
+                        val deviceData = mapOf(
+                            "id" to connectedDevice,
+                            "battery" to (batteryInfo.level ?: -1),
+                            "batteryState" to (batteryInfo.state ?: -1),
+                            "firmwareVersion" to (deviceInfo.firmwareVersion ?: "Unknown"),
+                            "deviceSize" to (deviceInfo.productSize ?: -1),
+                            "deviceColor" to (deviceInfo.productColor ?: -1),
+                            "chargingMode" to (deviceInfo.chargingMode ?: -1)
+                        )
+                        println("BluetoothPlugin: Sending deviceData to Flutter: $deviceData")
+                        result.success(deviceData)
                     }
                 }
+                
+                // Set shorter timeout for battery info (2 seconds)
+                batteryTimeout.postDelayed(batteryTimeoutRunnable, 2000)
             }
             
-            // Set timeout for battery info
-            batteryTimeout.postDelayed(batteryTimeoutRunnable, 5000) // 5 second timeout
         } catch (e: Exception) {
             println("BluetoothPlugin: Error getting device info directly: ${e.message}")
             e.printStackTrace()
@@ -1196,8 +1213,14 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             if (!manager.isRingServiceRegistered()) {
                 println("BluetoothPlugin: Ring service not registered, attempting to register...")
                 try {
-                    manager.registerRingService()
-                    println("BluetoothPlugin: Ring service registered successfully.")
+                    // Ensure we have a GATT connection before registering
+                    if (bluetoothGatt != null) {
+                        manager.registerRingService()
+                        println("BluetoothPlugin: Ring service registered successfully.")
+                    } else {
+                        println("BluetoothPlugin: No GATT connection available for ring service registration")
+                        return null
+                    }
                 } catch (e: Exception) {
                     println("BluetoothPlugin: Error registering ring service: ${e.message}")
                     e.printStackTrace()
@@ -1232,19 +1255,11 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                 if (boundDeviceId != null) {
                     println("BluetoothPlugin: Found bound device in preferences: $boundDeviceId")
                     
-                    // Start SDK immediately for bound device
-                    try {
-                        val manager = NexRingManager.get()
-                        manager.registerRingService()
-                        println("BluetoothPlugin: SDK started for bound device on app startup")
-                        
-                        // Set the connected device so it's ready
-                        connectedDevice = boundDeviceId
-                        sendConnectionState("connected")
-                        
-                    } catch (e: Exception) {
-                        println("BluetoothPlugin: Error starting SDK for bound device: ${e.message}")
-                    }
+                    // Don't register ring service here - wait for GATT connection
+                    // Just set the connected device so it's ready for reconnection
+                    connectedDevice = boundDeviceId
+                    sendConnectionState("ready_to_connect")
+                    
                 } else {
                     println("BluetoothPlugin: No bound device found in preferences")
                 }
@@ -1345,6 +1360,47 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
         }
     }
     
+    private fun attemptReconnectToBoundDevice(call: MethodCall, result: Result) {
+        println("BluetoothPlugin: attemptReconnectToBoundDevice called")
+        try {
+            val deviceId = call.argument<String>("deviceId")
+            if (deviceId == null) {
+                println("BluetoothPlugin: No device ID provided for reconnection")
+                result.success(false)
+                return
+            }
+
+            println("BluetoothPlugin: Attempting to reconnect to bound device: $deviceId")
+            
+            // Set the connected device ID
+            connectedDevice = deviceId
+            
+            // Try to connect to the device
+            val device = bluetoothAdapter?.getRemoteDevice(deviceId)
+            if (device == null) {
+                println("BluetoothPlugin: Could not get remote device for: $deviceId")
+                result.success(false)
+                return
+            }
+
+            // Connect to the device
+            bluetoothGatt = device.connectGatt(context, false, gattCallback)
+            if (bluetoothGatt == null) {
+                println("BluetoothPlugin: Failed to create GATT connection")
+                result.success(false)
+                return
+            }
+
+            println("BluetoothPlugin: GATT connection initiated for reconnection")
+            result.success(true)
+            
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error in attemptReconnectToBoundDevice: ${e.message}")
+            e.printStackTrace()
+            result.success(false)
+        }
+    }
+
     private fun startBatteryMonitoring(result: Result) {
         println("BluetoothPlugin: Starting battery monitoring")
         try {

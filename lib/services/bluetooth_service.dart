@@ -81,6 +81,8 @@ class BluetoothService {
       StreamController<List<BluetoothDevice>>.broadcast();
   final StreamController<ConnectionState> _connectionStateController =
       StreamController<ConnectionState>.broadcast();
+  final StreamController<Map<String, dynamic>> _connectionEventController =
+      StreamController<Map<String, dynamic>>.broadcast();
 
   // Streams
   Stream<BluetoothState> get bluetoothStateStream =>
@@ -89,6 +91,8 @@ class BluetoothService {
       _scanResultsController.stream;
   Stream<ConnectionState> get connectionStateStream =>
       _connectionStateController.stream;
+  Stream<Map<String, dynamic>> get connectionEventStream =>
+      _connectionEventController.stream;
 
   // Current state
   BluetoothState _currentBluetoothState = BluetoothState.unknown;
@@ -143,19 +147,41 @@ class BluetoothService {
 
     // Listen to connection state changes and battery updates
     _connectionChannel.receiveBroadcastStream().listen((dynamic event) {
-      if (event is Map && event['type'] == 'batteryUpdate') {
-        // Handle battery update
-        final batteryLevel = event['batteryLevel'] as int?;
-        final batteryState = event['batteryState'] as int?;
-        final deviceId = event['deviceId'] as String?;
+      if (event is Map) {
+        final eventType = event['type'] as String?;
 
-        print(
-          'BluetoothService: Battery update - Level: $batteryLevel%, State: $batteryState, Device: $deviceId',
-        );
+        if (eventType == 'batteryUpdate') {
+          // Handle battery update
+          final batteryLevel = event['batteryLevel'] as int?;
+          final batteryState = event['batteryState'] as int?;
+          final deviceId = event['deviceId'] as String?;
 
-        // You can add a battery update stream here if needed
-        // For now, we'll just log it
+          print(
+            'BluetoothService: Battery update - Level: $batteryLevel%, State: $batteryState, Device: $deviceId',
+          );
+
+          // Send battery update to connection event stream
+          _connectionEventController.add(Map<String, dynamic>.from(event));
+        } else if (eventType == 'connectionState') {
+          // Handle custom connection states
+          final state = event['state'] as String?;
+          if (state == 'ready_to_connect') {
+            print('BluetoothService: Received ready_to_connect state');
+            _connectionEventController.add(Map<String, dynamic>.from(event));
+          } else {
+            // Handle standard connection states
+            final connectionState = _parseConnectionState(state);
+            _currentConnectionState = connectionState;
+            _connectionStateController.add(connectionState);
+          }
+        } else {
+          // Handle standard connection states (string events)
+          final state = _parseConnectionState(event);
+          _currentConnectionState = state;
+          _connectionStateController.add(state);
+        }
       } else {
+        // Handle string events (legacy format)
         final state = _parseConnectionState(event);
         _currentConnectionState = state;
         _connectionStateController.add(state);

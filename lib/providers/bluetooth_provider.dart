@@ -74,6 +74,22 @@ class BluetoothProvider extends ChangeNotifier {
       notifyListeners();
     });
 
+    // Listen to connection events for custom states
+    _bluetoothService.connectionEventStream.listen((event) {
+      if (event is Map<String, dynamic>) {
+        final eventType = event['type'] as String?;
+        final state = event['state'] as String?;
+
+        if (eventType == 'connectionState' && state == 'ready_to_connect') {
+          print(
+            'BluetoothProvider: Received ready_to_connect state, attempting reconnection...',
+          );
+          // Automatically attempt reconnection when ready
+          _attemptReconnectInBackground();
+        }
+      }
+    });
+
     // Listen to scan results
     _bluetoothService.scanResultsStream.listen((devices) {
       _discoveredDevices = devices;
@@ -90,14 +106,16 @@ class BluetoothProvider extends ChangeNotifier {
       // Check for existing binding first (fast check)
       await checkExistingBinding();
 
-      // Only do expensive operations after splash screen
       // Check if we're already connected to a device (from background service)
       await checkExistingConnection();
 
-      // If we have a bound device but no active connection, try to reconnect in background
+      // If we have a bound device but no active connection, try to reconnect immediately
       if (_isDeviceBound && _boundDeviceId != null && !isConnected) {
-        // Don't block initialization with reconnection - do it in background
-        _attemptReconnectInBackground();
+        print(
+          'BluetoothProvider: Starting immediate reconnection for bound device...',
+        );
+        // Start reconnection immediately, not in background
+        await attemptReconnectToBoundDevice();
       }
     }
 
