@@ -152,7 +152,7 @@ EXTERNAL SOURCES:
 SPEC CHECKSUMS:
   AppAuth: d4f13a8fe0baf391b2108511793e4b479691fb73
   AppCheckCore: cc8fd0a3a230ddd401f326489c99990b013f0c4f
-  bluetooth_plugin: 0dc7647c159761ba09a08735073af6b5fa923fbf
+  bluetooth_plugin: 0e4c4961b486c5bd7cd40c9cd8a264f51031e44e
   DateTools: 933ac9c490f21f92127cf690ccd8c397e0126caf
   Firebase: d99ac19b909cd2c548339c2241ecd0d1599ab02e
   firebase_auth: dad1f2f9c317dba1b300933a3f7622fa30eb721c

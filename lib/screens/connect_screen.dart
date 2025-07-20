@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/bluetooth_provider.dart';
 import '../services/bluetooth_service.dart';
+import '../widgets/binding_status_widget.dart';
 
 class ConnectScreen extends StatefulWidget {
   const ConnectScreen({super.key});
@@ -71,6 +72,8 @@ class _ConnectScreenState extends State<ConnectScreen> {
           return Column(
             children: [
               _buildHeader(bluetoothProvider),
+              // Show binding status when connected
+              if (bluetoothProvider.isConnected) const BindingStatusWidget(),
               Expanded(child: _buildDeviceList(bluetoothProvider)),
             ],
           );

@@ -19,6 +19,18 @@
     <uses-permission
         android:name="android.permission.ACCESS_COARSE_LOCATION" />
     
+    <!-- Foreground service permissions -->
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE_BLUETOOTH" />
+    <uses-permission
+        android:name="android.permission.POST_NOTIFICATIONS" />
+    
+    <!-- Wake lock permission for keeping service alive -->
+    <uses-permission
+        android:name="android.permission.WAKE_LOCK" />
+    
     <application
         android:label="LinkHealth"
         android:name="${applicationName}"
@@ -50,6 +62,13 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        
+        <!-- Bluetooth Background Service -->
+        <service
+            android:name=".BluetoothBackgroundService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

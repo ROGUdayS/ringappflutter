@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import '../providers/bluetooth_provider.dart';
 import 'auth_screen.dart';
 import 'connect_modal.dart';
+import 'device_management_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -18,7 +20,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF1A1A2E),
+      backgroundColor: Color(0xFF1A1A2E),
       body: Consumer<AuthProvider>(
         builder: (context, authProvider, child) {
           if (!authProvider.isAuthenticated) {
@@ -55,103 +57,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget _buildHeader(AuthProvider authProvider) {
     final user = authProvider.user;
     final String userName = user?.displayName ?? 'User';
-    final String userEmail = user?.email ?? '';
-    final String userPhotoUrl = user?.photoURL ?? '';
 
     return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF4ECDC4), Color(0xFF44A08D)],
-        ),
-        borderRadius: const BorderRadius.only(
-          bottomLeft: Radius.circular(30),
-          bottomRight: Radius.circular(30),
-        ),
-      ),
-      child: Row(
-        children: [
-          // User avatar
-          CircleAvatar(
-            radius: 25,
-            backgroundColor: Colors.white,
-            backgroundImage: userPhotoUrl.isNotEmpty
-                ? NetworkImage(userPhotoUrl)
-                : null,
-            child: userPhotoUrl.isEmpty
-                ? Text(
-                    userName.isNotEmpty
-                        ? userName.substring(0, 1).toUpperCase()
-                        : 'U',
-                    style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF4ECDC4),
-                    ),
-                  )
-                : null,
-          ),
-          const SizedBox(width: 15),
-          // User info
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Welcome back,',
-                  style: TextStyle(
-                    fontSize: 14,
-                    color: Colors.white.withOpacity(0.8),
-                  ),
-                ),
-                Text(
-                  userName,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
-                  ),
-                ),
-                if (userEmail.isNotEmpty)
-                  Text(
-                    userEmail,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Colors.white.withOpacity(0.7),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          // Notifications
-          IconButton(
-            onPressed: () {
-              // TODO: Implement notifications
-            },
-            icon: const Icon(
-              Icons.notifications_outlined,
-              color: Colors.white,
-              size: 28,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildHomeTab() {
-    return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _buildRingStatus(),
-          const SizedBox(height: 30),
-          _buildQuickStats(),
-          const SizedBox(height: 30),
-          _buildRecentActivity(),
+          if (_selectedIndex == 0) ...[
+            Text(
+              'Hello, $userName',
+              style: const TextStyle(
+                fontSize: 28,
+                fontWeight: FontWeight.bold,
+                color: Colors.white,
+              ),
+            ),
+            const SizedBox(height: 20),
+            _buildRingStatus(),
+          ],
         ],
       ),
     );
@@ -161,119 +84,96 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return Consumer<BluetoothProvider>(
       builder: (context, bluetoothProvider, child) {
         final isConnected = bluetoothProvider.isConnected;
-        final isConnecting = bluetoothProvider.isConnecting;
         final deviceName =
-            bluetoothProvider.connectedDeviceName ?? 'LinkHealth Ring';
-        final batteryLevel = bluetoothProvider.connectedDeviceBattery;
+            bluetoothProvider.connectedDeviceName ?? 'Smart Ring One';
+        final batteryLevel = bluetoothProvider.connectedDeviceBattery ?? 85;
         final lastSync = bluetoothProvider.getTimeSinceLastSync();
 
         return Container(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: Colors.white.withOpacity(0.05),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: isConnected
-                  ? const Color(0xFF4ECDC4).withOpacity(0.3)
-                  : Colors.white.withOpacity(0.1),
-              width: isConnected ? 2 : 1,
-            ),
+            color: const Color.fromARGB(255, 44, 44, 59),
+            borderRadius: BorderRadius.circular(12),
           ),
-          child: Column(
+          child: Row(
             children: [
-              // App logo with status
+              // Ring icon
               Container(
-                width: 100,
-                height: 100,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: isConnected
-                          ? const Color(0xFF4ECDC4).withOpacity(0.3)
-                          : Colors.white.withOpacity(0.1),
-                      blurRadius: 15,
-                      spreadRadius: 3,
+                width: 48,
+                height: 48,
+                child: Image.asset(
+                  'assets/icons/cyan-green.png',
+                  width: 48,
+                  height: 48,
+                  fit: BoxFit.contain,
+                ),
+              ),
+              const SizedBox(width: 12),
+              // Device info
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      deviceName,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                    Text(
+                      isConnected ? 'Connected' : 'Not connected',
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: isConnected ? Colors.green : Colors.grey,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    Text(
+                      isConnected ? 'Last synced: $lastSync' : 'Tap to connect',
+                      style: TextStyle(fontSize: 12, color: Colors.grey[600]),
                     ),
                   ],
                 ),
-                child: ClipOval(
-                  child: Image.asset(
-                    isConnected
-                        ? 'assets/icons/cyan-green.png'
-                        : 'assets/icons/cyan-outlined.png',
-                    width: 100,
-                    height: 100,
-                    fit: BoxFit.cover,
+              ),
+              // Battery indicator
+              if (isConnected) ...[
+                _buildCupertinoBatteryIndicator(
+                  batteryLevel,
+                  bluetoothProvider.deviceBatteryState == 1,
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  '$batteryLevel%',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: Colors.white,
                   ),
-                ),
-              ),
-              const SizedBox(height: 15),
-              Text(
-                isConnected ? deviceName : 'LinkHealth Ring',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  color: isConnected ? Colors.white : Colors.white70,
-                ),
-              ),
-              const SizedBox(height: 5),
-              Text(
-                isConnected
-                    ? 'Battery: ${batteryLevel}% • Last sync: $lastSync'
-                    : 'Not connected',
-                style: TextStyle(
-                  fontSize: 14,
-                  color: isConnected
-                      ? Colors.white.withOpacity(0.7)
-                      : Colors.white.withOpacity(0.5),
-                ),
-              ),
-              const SizedBox(height: 15),
-              if (isConnecting) ...[
-                const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    valueColor: AlwaysStoppedAnimation<Color>(
-                      Color(0xFF4ECDC4),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  'Connecting...',
-                  style: TextStyle(fontSize: 12, color: Color(0xFF4ECDC4)),
                 ),
               ] else ...[
-                ElevatedButton.icon(
-                  onPressed: () => showModalBottomSheet(
-                    context: context,
-                    isScrollControlled: true,
-                    backgroundColor: Colors.transparent,
-                    builder: (context) => const ConnectModal(),
-                  ),
-                  icon: Icon(
-                    isConnected ? Icons.bluetooth_connected : Icons.bluetooth,
-                    size: 18,
-                  ),
-                  label: Text(
-                    isConnected ? 'Manage Connection' : 'Connect Ring',
-                  ),
+                ElevatedButton(
+                  onPressed: () {
+                    showModalBottomSheet(
+                      context: context,
+                      isScrollControlled: true,
+                      backgroundColor: Colors.transparent,
+                      builder: (context) => const ConnectModal(),
+                    );
+                  },
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: isConnected
-                        ? Colors.white.withOpacity(0.1)
-                        : const Color(0xFF4ECDC4),
-                    foregroundColor: isConnected ? Colors.white : Colors.white,
+                    backgroundColor: Colors.blue,
+                    foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 10,
+                      horizontal: 16,
+                      vertical: 8,
                     ),
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(25),
+                      borderRadius: BorderRadius.circular(8),
                     ),
                   ),
+                  child: const Text('Connect'),
                 ),
               ],
             ],
@@ -283,12 +183,30 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _buildQuickStats() {
+  Widget _buildHomeTab() {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildQuickActions(),
+          const SizedBox(height: 30),
+          _buildTodaysOverview(),
+          const SizedBox(height: 30),
+          _buildWellnessTip(),
+          const SizedBox(height: 30),
+          _buildRecentUpdates(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildQuickActions() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Text(
-          'Today\'s Summary',
+          'Quick Actions',
           style: TextStyle(
             fontSize: 20,
             fontWeight: FontWeight.bold,
@@ -299,56 +217,42 @@ class _DashboardScreenState extends State<DashboardScreen> {
         Row(
           children: [
             Expanded(
-              child: _buildStatCard('Steps', '8,432', Icons.directions_walk),
+              child: _buildActionCard('Health Stats', Icons.favorite_outline),
             ),
-            const SizedBox(width: 15),
-            Expanded(
-              child: _buildStatCard(
-                'Calories',
-                '456',
-                Icons.local_fire_department,
-              ),
-            ),
+            const SizedBox(width: 12),
+            Expanded(child: _buildActionCard('Sleep Data', Icons.bedtime)),
           ],
         ),
-        const SizedBox(height: 15),
+        const SizedBox(height: 12),
         Row(
           children: [
-            Expanded(child: _buildStatCard('Heart Rate', '72', Icons.favorite)),
-            const SizedBox(width: 15),
-            Expanded(child: _buildStatCard('Sleep', '7.5h', Icons.bedtime)),
+            Expanded(child: _buildActionCard('Activity', Icons.directions_run)),
+            const SizedBox(width: 12),
+            Expanded(child: _buildActionCard('Settings', Icons.settings)),
           ],
         ),
       ],
     );
   }
 
-  Widget _buildStatCard(String title, String value, IconData icon) {
+  Widget _buildActionCard(String title, IconData icon) {
     return Container(
-      padding: const EdgeInsets.all(20),
+      height: 100,
       decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.05),
-        borderRadius: BorderRadius.circular(15),
-        border: Border.all(color: const Color(0xFF4ECDC4).withOpacity(0.3)),
+        color: const Color.fromARGB(255, 44, 44, 59),
+        borderRadius: BorderRadius.circular(12),
       ),
       child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(icon, color: const Color(0xFF4ECDC4), size: 30),
-          const SizedBox(height: 10),
-          Text(
-            value,
-            style: const TextStyle(
-              fontSize: 24,
-              fontWeight: FontWeight.bold,
-              color: Colors.white,
-            ),
-          ),
-          const SizedBox(height: 5),
+          Icon(icon, color: Colors.white, size: 32),
+          const SizedBox(height: 8),
           Text(
             title,
-            style: TextStyle(
+            style: const TextStyle(
               fontSize: 14,
-              color: Colors.white.withOpacity(0.7),
+              fontWeight: FontWeight.w500,
+              color: Colors.white,
             ),
           ),
         ],
@@ -356,12 +260,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _buildRecentActivity() {
+  Widget _buildTodaysOverview() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Text(
-          'Recent Activity',
+          'Today\'s Overview',
           style: TextStyle(
             fontSize: 20,
             fontWeight: FontWeight.bold,
@@ -369,75 +273,147 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
         ),
         const SizedBox(height: 15),
-        Container(
-          decoration: BoxDecoration(
-            color: Colors.white.withOpacity(0.05),
-            borderRadius: BorderRadius.circular(15),
-            border: Border.all(color: const Color(0xFF4ECDC4).withOpacity(0.3)),
-          ),
-          child: Column(
-            children: [
-              _buildActivityItem('Morning Walk', '8:30 AM', '2.5 km'),
-              _buildActivityItem('Heart Rate Alert', '10:15 AM', 'High'),
-              _buildActivityItem('Workout Complete', '6:00 PM', '45 min'),
-            ],
-          ),
+        Row(
+          children: [
+            Expanded(
+              child: _buildOverviewCard('8,542', 'steps', Icons.directions_run),
+            ),
+            const SizedBox(width: 12),
+            Expanded(child: _buildOverviewCard('72', 'bpm', Icons.favorite)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _buildOverviewCard('7h 32m', 'sleep', Icons.bedtime),
+            ),
+          ],
         ),
       ],
     );
   }
 
-  Widget _buildActivityItem(String title, String time, String detail) {
-    return Padding(
-      padding: const EdgeInsets.all(15),
+  Widget _buildOverviewCard(String value, String label, IconData icon) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color.fromARGB(255, 44, 44, 59),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        children: [
+          Icon(icon, color: Colors.white, size: 24),
+          const SizedBox(height: 8),
+          Text(
+            value,
+            style: const TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+              color: Colors.white,
+            ),
+          ),
+          Text(label, style: TextStyle(fontSize: 12, color: Colors.grey[600])),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWellnessTip() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Color.fromARGB(255, 44, 44, 59),
+        borderRadius: BorderRadius.circular(12),
+      ),
       child: Row(
         children: [
           Container(
             width: 40,
             height: 40,
             decoration: BoxDecoration(
-              color: const Color(0xFF4ECDC4).withOpacity(0.2),
-              borderRadius: BorderRadius.circular(10),
+              color: Colors.blue[100],
+              borderRadius: BorderRadius.circular(8),
             ),
             child: const Icon(
-              Icons.fitness_center,
-              color: Color(0xFF4ECDC4),
+              Icons.lightbulb_outline,
+              color: Colors.blue,
               size: 20,
             ),
           ),
-          const SizedBox(width: 15),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  title,
-                  style: const TextStyle(
+                const Text(
+                  'Wellness Tip',
+                  style: TextStyle(
                     fontSize: 16,
-                    fontWeight: FontWeight.w500,
+                    fontWeight: FontWeight.bold,
                     color: Colors.white,
                   ),
                 ),
+                const SizedBox(height: 4),
                 Text(
-                  time,
-                  style: TextStyle(
-                    fontSize: 14,
-                    color: Colors.white.withOpacity(0.7),
-                  ),
+                  'Remember to move every hour to maintain good circulation',
+                  style: TextStyle(fontSize: 14, color: Colors.grey[600]),
                 ),
               ],
             ),
           ),
-          Text(
-            detail,
-            style: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w500,
-              color: Color(0xFF4ECDC4),
-            ),
-          ),
         ],
       ),
+    );
+  }
+
+  Widget _buildRecentUpdates() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Recent Updates',
+          style: TextStyle(
+            fontSize: 20,
+            fontWeight: FontWeight.bold,
+            color: Colors.white,
+          ),
+        ),
+        const SizedBox(height: 15),
+        _buildUpdateItem(
+          'New sleep analysis available',
+          '2h ago',
+          Icons.bedtime,
+        ),
+        const SizedBox(height: 12),
+        _buildUpdateItem('Daily goal achieved', '4h ago', Icons.directions_run),
+        const SizedBox(height: 12),
+        _buildUpdateItem('Battery level: 85%', '5h ago', Icons.battery_full),
+      ],
+    );
+  }
+
+  Widget _buildUpdateItem(String title, String time, IconData icon) {
+    return Row(
+      children: [
+        Icon(icon, color: Colors.white, size: 20),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                  color: Colors.white,
+                ),
+              ),
+              Text(
+                time,
+                style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -448,7 +424,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         style: TextStyle(
           fontSize: 24,
           fontWeight: FontWeight.bold,
-          color: Colors.white,
+          color: Colors.black,
         ),
       ),
     );
@@ -480,9 +456,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget _buildSettingsSection() {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.05),
+        color: const Color.fromARGB(255, 44, 44, 59),
         borderRadius: BorderRadius.circular(15),
-        border: Border.all(color: const Color(0xFF4ECDC4).withOpacity(0.3)),
       ),
       child: Column(
         children: [
@@ -491,6 +466,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
           _buildSettingsItem('Privacy', Icons.security, () {}),
           _buildSettingsItem('Help & Support', Icons.help, () {}),
           _buildSettingsItem('About', Icons.info, () {}),
+          _buildSettingsItem('Device Management', Icons.bluetooth, () {
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (context) => const DeviceManagementScreen(),
+              ),
+            );
+          }),
           _buildSettingsItem('Debug Bluetooth', Icons.bluetooth, () async {
             final bluetoothProvider = context.read<BluetoothProvider>();
             final result = await bluetoothProvider.bluetoothService
@@ -524,14 +506,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
               ),
             )
-          : Icon(icon, color: const Color(0xFF4ECDC4)),
+          : Icon(icon, color: Colors.white),
       title: Text(
         title,
         style: const TextStyle(color: Colors.white, fontSize: 16),
       ),
       trailing: const Icon(
         Icons.arrow_forward_ios,
-        color: Color(0xFF4ECDC4),
+        color: Colors.grey,
         size: 16,
       ),
       onTap: onTap,
@@ -546,7 +528,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         icon: const Icon(Icons.logout),
         label: const Text('Sign Out'),
         style: ElevatedButton.styleFrom(
-          backgroundColor: Colors.red.withOpacity(0.8),
+          backgroundColor: Colors.red,
           foregroundColor: Colors.white,
           padding: const EdgeInsets.symmetric(vertical: 15),
           shape: RoundedRectangleBorder(
@@ -640,5 +622,87 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ],
       ),
     );
+  }
+
+  Widget _buildCupertinoBatteryIndicator(int batteryLevel, bool isCharging) {
+    final color = _getBatteryColor(batteryLevel, isCharging ? 1 : 0);
+    final batteryWidth = 20.0;
+    final batteryHeight = 10.0;
+    final fillWidth =
+        (batteryLevel / 100.0) * (batteryWidth - 2); // Account for border
+
+    return Container(
+      width: batteryWidth,
+      height: batteryHeight,
+      child: Stack(
+        children: [
+          // Battery outline
+          Container(
+            width: batteryWidth - 2,
+            height: batteryHeight,
+            decoration: BoxDecoration(
+              border: Border.all(color: color, width: 1),
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          // Battery fill
+          Positioned(
+            left: 1,
+            top: 1,
+            child: Container(
+              width: fillWidth,
+              height: batteryHeight - 2,
+              decoration: BoxDecoration(
+                color: color,
+                borderRadius: BorderRadius.circular(1),
+              ),
+            ),
+          ),
+          // Battery tip
+          Positioned(
+            right: 0,
+            top: 2,
+            child: Container(
+              width: 2,
+              height: 6,
+              decoration: BoxDecoration(
+                color: color,
+                borderRadius: BorderRadius.circular(1),
+              ),
+            ),
+          ),
+          // Charging lightning bolt
+          if (isCharging)
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              bottom: 0,
+              child: Center(
+                child: Icon(Icons.bolt, color: Colors.white, size: 6),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Color _getBatteryColor(int batteryLevel, int? batteryState) {
+    // If 100% charged, show green regardless of charging state
+    if (batteryLevel == 100) {
+      return Colors.green;
+    }
+    // If less than 25%, show red regardless of charging state
+    else if (batteryLevel < 25) {
+      return Colors.red;
+    }
+    // If charging but not 100%, show white
+    else if (batteryState == 1) {
+      return Colors.white;
+    }
+    // If not charging and between 25-99%, show white
+    else {
+      return Colors.white;
+    }
   }
 }

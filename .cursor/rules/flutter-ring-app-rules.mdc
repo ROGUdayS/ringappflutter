@@ -13,6 +13,12 @@ description: AI rules and preferences for a Flutter mobile app using Firebase, G
 
 @rules
 
+## General Rules
+
+- Always refer to the IOS and Android SDKS Documentation to better understand on how to implement functionality
+- For Android Documentation/AndroidSDKGuide.md or Documentation/NexRing Android SDK Guide V1.2.7.pdf the sdk is placed in android/sdk
+- For IOS Documentation/IOSSDKGuide.md or Documentation/NexRing iOS SDK User Guide V2.0.3.pdf and the sdk is placed in ios/NexRingSDK
+
 ## State Management
 
 - Use **Riverpod** or **Provider** for managing state.
@@ -51,7 +57,8 @@ description: AI rules and preferences for a Flutter mobile app using Firebase, G
 - BLE logic (scan, connect, read/write) must be isolated in a `BleService` class.
 - Never put Bluetooth logic inside widgets.
 - Always handle platform permission requests separately for Android and iOS.
-- Be Familiar with native platform coding like kotlin and swift
+- Be Familiar with native platform coding like kotlin and swift, and objective c
+- this is a trial application so im integrating features one by one dont go overboard and integrate things that was not asked for that moment
 
 ---
 

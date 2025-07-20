@@ -21,4 +21,13 @@
 #-renamesourcefileattribute SourceFile
 
 # NexRing SDK specific rules
--dontwarn com.linktop.oem.OemCertify 
+-dontwarn com.linktop.oem.OemCertify
+
+# Missing classes from NexRing SDK
+-dontwarn com.smartsleep.sleepstaging.HealthData
+-dontwarn com.smartsleep.sleepstaging.SleepStagingNative
+-dontwarn com.smartsleep.sleepstaging.SleepStagingResult
+-dontwarn com.smartsleep.sleepstaging.SleepStagingType
+-dontwarn com.smartsleep.sleepstaging.Staging
+-dontwarn com.smartsleep.sleepstaging.StagingData
+-dontwarn lib.smart.oem.OemAuth 
