@@ -17,8 +17,11 @@ demo-ios/
 Documentation/*.pdf
 Documentation/AndroidSDKGuide.md
 Documentation/IOSSDKGuide.md
+
 .cursor/rules/flutter-ring-app-rules.mdc
 .github/instructions/developemnt-instructions.instructions.md
+
+
 # IntelliJ related
 *.iml
 *.ipr
