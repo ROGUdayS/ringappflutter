@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import '../providers/bluetooth_provider.dart';
@@ -100,14 +101,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
               Container(
                 width: 48,
                 height: 48,
-                decoration: BoxDecoration(
-                  color: Colors.grey[800],
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: const Icon(
-                  Icons.circle_outlined,
-                  color: Colors.white,
-                  size: 24,
+                child: Image.asset(
+                  'assets/icons/cyan-green.png',
+                  width: 48,
+                  height: 48,
+                  fit: BoxFit.contain,
                 ),
               ),
               const SizedBox(width: 12),
@@ -141,7 +139,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
               // Battery indicator
               if (isConnected) ...[
-                Icon(Icons.battery_full, color: Colors.green, size: 20),
+                _buildCupertinoBatteryIndicator(
+                  batteryLevel,
+                  bluetoothProvider.deviceBatteryState == 1,
+                ),
                 const SizedBox(width: 4),
                 Text(
                   '$batteryLevel%',
@@ -621,5 +622,87 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ],
       ),
     );
+  }
+
+  Widget _buildCupertinoBatteryIndicator(int batteryLevel, bool isCharging) {
+    final color = _getBatteryColor(batteryLevel, isCharging ? 1 : 0);
+    final batteryWidth = 20.0;
+    final batteryHeight = 10.0;
+    final fillWidth =
+        (batteryLevel / 100.0) * (batteryWidth - 2); // Account for border
+
+    return Container(
+      width: batteryWidth,
+      height: batteryHeight,
+      child: Stack(
+        children: [
+          // Battery outline
+          Container(
+            width: batteryWidth - 2,
+            height: batteryHeight,
+            decoration: BoxDecoration(
+              border: Border.all(color: color, width: 1),
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          // Battery fill
+          Positioned(
+            left: 1,
+            top: 1,
+            child: Container(
+              width: fillWidth,
+              height: batteryHeight - 2,
+              decoration: BoxDecoration(
+                color: color,
+                borderRadius: BorderRadius.circular(1),
+              ),
+            ),
+          ),
+          // Battery tip
+          Positioned(
+            right: 0,
+            top: 2,
+            child: Container(
+              width: 2,
+              height: 6,
+              decoration: BoxDecoration(
+                color: color,
+                borderRadius: BorderRadius.circular(1),
+              ),
+            ),
+          ),
+          // Charging lightning bolt
+          if (isCharging)
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              bottom: 0,
+              child: Center(
+                child: Icon(Icons.bolt, color: Colors.white, size: 6),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Color _getBatteryColor(int batteryLevel, int? batteryState) {
+    // If 100% charged, show green regardless of charging state
+    if (batteryLevel == 100) {
+      return Colors.green;
+    }
+    // If less than 25%, show red regardless of charging state
+    else if (batteryLevel < 25) {
+      return Colors.red;
+    }
+    // If charging but not 100%, show white
+    else if (batteryState == 1) {
+      return Colors.white;
+    }
+    // If not charging and between 25-99%, show white
+    else {
+      return Colors.white;
+    }
   }
 }

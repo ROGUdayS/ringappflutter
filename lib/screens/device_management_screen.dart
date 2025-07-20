@@ -207,15 +207,15 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
 
         _buildInfoRow(
           'Device Information',
-          '${_getDeviceColorName(bluetoothProvider.deviceColor)} - Size ${bluetoothProvider.deviceSize ?? "Unknown"}',
+          _getDeviceInfoText(bluetoothProvider),
         ),
         _buildInfoRow(
           'Model Number',
-          bluetoothProvider.connectedDeviceId ?? 'Unknown',
+          bluetoothProvider.connectedDeviceId ?? '--',
         ),
         _buildInfoRow(
           'Firmware Version',
-          bluetoothProvider.deviceFirmwareVersion ?? 'Unknown',
+          bluetoothProvider.deviceFirmwareVersion ?? '--',
         ),
         _buildInfoRow(
           'Charging Mode',
@@ -223,6 +223,21 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
         ),
       ],
     );
+  }
+
+  String _getDeviceInfoText(BluetoothProvider bluetoothProvider) {
+    final color = _getDeviceColorName(bluetoothProvider.deviceColor);
+    final size = bluetoothProvider.deviceSize;
+
+    if (color == 'Unknown' && size == null) {
+      return '--';
+    } else if (color == 'Unknown') {
+      return 'Size $size';
+    } else if (size == null) {
+      return color;
+    } else {
+      return '$color - Size $size';
+    }
   }
 
   Widget _buildInfoRow(String label, String value) {
@@ -726,7 +741,7 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
   }
 
   String _getChargingModeName(int? chargingMode) {
-    if (chargingMode == null) return 'Unknown';
+    if (chargingMode == null) return '--';
     switch (chargingMode) {
       case 0:
         return 'Unknown';
@@ -737,7 +752,7 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
       case 3:
         return 'NFC';
       default:
-        return 'Unknown';
+        return '--';
     }
   }
 }
