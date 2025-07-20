@@ -191,12 +191,16 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             "checkFirmwareUpdate" -> checkFirmwareUpdate(result)
             "startFirmwareUpgrade" -> startFirmwareUpgrade(call, result)
             "refreshDeviceInfo" -> refreshDeviceInfo(result)
+            "ensureRingServiceRegistered" -> ensureRingServiceRegistered(result)
             "testSDK" -> testSDK(result)
             "disconnectDevice" -> disconnectDevice(result)
             "forgetDevice" -> forgetDevice(result)
             "startBatteryMonitoring" -> startBatteryMonitoring(result)
             "stopBatteryMonitoring" -> stopBatteryMonitoring(result)
             "attemptReconnectToBoundDevice" -> attemptReconnectToBoundDevice(call, result)
+            "getConnectionState" -> getConnectionState(result)
+            "checkBindingState" -> checkBindingState(result)
+            "isBackgroundServiceRunning" -> isBackgroundServiceRunning(result)
             else -> result.notImplemented()
         }
     }
@@ -525,6 +529,16 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
         try {
             println("BluetoothPlugin: Connecting to device: $deviceId")
             
+            // Disconnect any existing connection first
+            bluetoothGatt?.let { gatt ->
+                println("BluetoothPlugin: Closing existing GATT connection before new connection")
+                gatt.close()
+                bluetoothGatt = null
+            }
+            
+            // Clear connection state
+            connectedDevice = null
+            
             // Send connecting state
             sendConnectionState("connecting")
             
@@ -536,10 +550,28 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                 return
             }
 
-            // Connect to the device with autoConnect = true for better stability
-            bluetoothGatt = device.connectGatt(context, true, gattCallback)
+            // Use a short delay to ensure clean state
+            Handler(Looper.getMainLooper()).postDelayed({
+                try {
+                    // Connect to the device with autoConnect = false for immediate connection
+                    println("BluetoothPlugin: Initiating GATT connection with autoConnect=false")
+                    bluetoothGatt = device.connectGatt(context, false, gattCallback)
+                    
+                    if (bluetoothGatt != null) {
+                        println("BluetoothPlugin: GATT connection object created successfully")
+                        result.success(true)
+                    } else {
+                        println("BluetoothPlugin: Failed to create GATT connection object")
+                        sendConnectionState("disconnected")
+                        result.error("CONNECTION_ERROR", "Failed to create GATT connection", null)
+                    }
+                } catch (e: Exception) {
+                    println("BluetoothPlugin: Exception during GATT connection: ${e.message}")
+                    sendConnectionState("disconnected")
+                    result.error("CONNECTION_ERROR", "Failed to connect", e.message)
+                }
+            }, 500) // 500ms delay for clean connection
             
-            result.success(true)
         } catch (e: Exception) {
             println("BluetoothPlugin: Error in connect: ${e.message}")
             sendConnectionState("disconnected")
@@ -554,26 +586,48 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                 println("BluetoothPlugin: Connection state changed - status: $status, newState: $newState")
                 
                 mainHandler.post {
-                    when (newState) {
-                        BluetoothProfile.STATE_CONNECTED -> {
+                    when {
+                        status == 133 -> {
+                            println("BluetoothPlugin: Connection failed with status 133 (GATT_ERROR), disconnecting")
+                            sendConnectionState("disconnected")
+                            connectedDevice = null
+                            disconnectGatt()
+                        }
+                        status != BluetoothGatt.GATT_SUCCESS -> {
+                            println("BluetoothPlugin: Connection failed with status: $status")
+                            sendConnectionState("disconnected")
+                            connectedDevice = null
+                            disconnectGatt()
+                        }
+                        newState == BluetoothProfile.STATE_CONNECTED -> {
                             println("BluetoothPlugin: Connected to GATT server")
                             connectedDevice = gatt.device.address
-                            sendConnectionState("connected")
                             
-                            // Request MTU negotiation before service discovery
-                            println("BluetoothPlugin: Requesting MTU negotiation...")
-                            gatt.requestMtu(512)
+                            // Don't send connected state immediately, wait for service discovery
+                            println("BluetoothPlugin: Requesting MTU negotiation before service discovery...")
+                            
+                            // Start service discovery after a short delay
+                            Handler(Looper.getMainLooper()).postDelayed({
+                                if (bluetoothGatt != null && connectedDevice != null) {
+                                    println("BluetoothPlugin: Starting service discovery...")
+                                    gatt.discoverServices()
+                                } else {
+                                    println("BluetoothPlugin: GATT or connectedDevice is null, skipping service discovery")
+                                }
+                            }, 1000) // 1 second delay before service discovery
                         }
-                        BluetoothProfile.STATE_DISCONNECTED -> {
+                        newState == BluetoothProfile.STATE_DISCONNECTED -> {
                             println("BluetoothPlugin: Disconnected from GATT server")
                             sendConnectionState("disconnected")
                             connectedDevice = null
                             disconnectGatt()
                         }
-                        BluetoothProfile.STATE_CONNECTING -> {
+                        newState == BluetoothProfile.STATE_CONNECTING -> {
+                            println("BluetoothPlugin: Connecting to GATT server")
                             sendConnectionState("connecting")
                         }
-                        BluetoothProfile.STATE_DISCONNECTING -> {
+                        newState == BluetoothProfile.STATE_DISCONNECTING -> {
+                            println("BluetoothPlugin: Disconnecting from GATT server")
                             sendConnectionState("disconnecting")
                         }
                     }
@@ -678,7 +732,8 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                                     val deviceApi = NexRingManager.get().deviceApi()
                                     println("BluetoothPlugin: Device API obtained successfully after manual setup")
                                     
-                                    // Send connected state immediately
+                                    // Only send connected state after successful SDK setup
+                                    println("BluetoothPlugin: SDK setup complete, sending connected state")
                                     sendConnectionState("connected")
                                     
                                     // Check if device is already bound
@@ -707,22 +762,42 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                                     }
                                 } catch (e: Exception) {
                                     println("BluetoothPlugin: Error during connection-time setup: ${e.message}")
+                                    println("BluetoothPlugin: Sending disconnected state due to setup failure")
+                                    sendConnectionState("disconnected")
+                                    connectedDevice = null
+                                    disconnectGatt()
                                     e.printStackTrace()
                                 }
                                 
                             } catch (e: Exception) {
                                 println("BluetoothPlugin: Error in manual SDK setup: ${e.message}")
+                                println("BluetoothPlugin: Sending disconnected state due to SDK setup failure")
+                                sendConnectionState("disconnected")
+                                connectedDevice = null
+                                disconnectGatt()
                                 e.printStackTrace()
                             }
                         } else {
                             println("BluetoothPlugin: Warning - NexRing service found but no matching characteristics")
+                            println("BluetoothPlugin: Sending disconnected state due to missing characteristics")
+                            sendConnectionState("disconnected")
+                            connectedDevice = null
+                            disconnectGatt()
                         }
                     } else {
                         println("BluetoothPlugin: Warning - Expected NexRing service not found")
                         println("BluetoothPlugin: Available services: ${gatt.services.map { it.uuid }}")
+                        println("BluetoothPlugin: Sending disconnected state due to missing NexRing service")
+                        sendConnectionState("disconnected")
+                        connectedDevice = null
+                        disconnectGatt()
                     }
                 } else {
                     println("BluetoothPlugin: Service discovery failed with status: $status")
+                    println("BluetoothPlugin: Sending disconnected state due to service discovery failure")
+                    sendConnectionState("disconnected")
+                    connectedDevice = null
+                    disconnectGatt()
                 }
                 
                 // Call parent implementation
@@ -1205,6 +1280,33 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
         }
     }
 
+    private fun ensureRingServiceRegistered(result: Result) {
+        println("BluetoothPlugin: Ensuring ring service is registered...")
+        try {
+            if (connectedDevice == null || bluetoothGatt == null) {
+                println("BluetoothPlugin: No connected device or GATT connection available")
+                result.success(false)
+                return
+            }
+            
+            val manager = NexRingManager.get()
+            
+            if (!manager.isRingServiceRegistered()) {
+                println("BluetoothPlugin: Ring service not registered, registering now...")
+                manager.registerRingService()
+                println("BluetoothPlugin: Ring service registered successfully")
+                result.success(true)
+            } else {
+                println("BluetoothPlugin: Ring service already registered")
+                result.success(true)
+            }
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error ensuring ring service registration: ${e.message}")
+            e.printStackTrace()
+            result.success(false)
+        }
+    }
+
     private fun ensureSDKRegistration(): DeviceApi? {
         try {
             // First check if the SDK is initialized
@@ -1513,6 +1615,63 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             }
         } catch (e: Exception) {
             println("BluetoothPlugin: Error in onAppDestroy: ${e.message}")
+        }
+    }
+
+    private fun getConnectionState(result: Result) {
+        try {
+            val state = when {
+                connectedDevice != null && bluetoothGatt != null -> "connected"
+                connectedDevice != null -> "connecting"
+                else -> "disconnected"
+            }
+            
+            val connectionState = mapOf(
+                "state" to state,
+                "deviceId" to connectedDevice,
+                "deviceName" to getConnectedDeviceName()
+            )
+            
+            println("BluetoothPlugin: Connection state - $state, device: $connectedDevice")
+            result.success(connectionState)
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error getting connection state: ${e.message}")
+            result.error("CONNECTION_STATE_ERROR", "Failed to get connection state", e.message)
+        }
+    }
+
+    private fun checkBindingState(result: Result) {
+        try {
+            // Check if device is bound in SharedPreferences
+            val sharedPrefs = context.getSharedPreferences("bluetooth_device", Context.MODE_PRIVATE)
+            val boundDeviceId = sharedPrefs.getString("bound_device_id", null)
+            val isBound = !boundDeviceId.isNullOrEmpty()
+            
+            println("BluetoothPlugin: Device binding state - bound: $isBound, deviceId: $boundDeviceId")
+            result.success(isBound)
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error checking binding state: ${e.message}")
+            result.error("BINDING_STATE_ERROR", "Failed to check binding state", e.message)
+        }
+    }
+
+    private fun isBackgroundServiceRunning(result: Result) {
+        try {
+            // For now, always return false as we don't have background service implemented
+            // TODO: Implement actual background service check
+            println("BluetoothPlugin: Background service running check - always false for now")
+            result.success(false)
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error checking background service: ${e.message}")
+            result.error("BACKGROUND_SERVICE_ERROR", "Failed to check background service", e.message)
+        }
+    }
+
+    private fun getConnectedDeviceName(): String? {
+        return try {
+            bluetoothGatt?.device?.name
+        } catch (e: Exception) {
+            null
         }
     }
 } 

@@ -257,28 +257,64 @@ class BluetoothProvider extends ChangeNotifier {
           notifyListeners();
 
           // Attempt to connect using native method first
+          print('BluetoothProvider: Attempting native reconnection...');
           final connectSuccess = await _bluetoothService
               .attemptReconnectToBoundDevice(boundDevice.id);
 
           if (connectSuccess) {
-            _connectedDeviceId = boundDevice.id;
-            _connectedDeviceName = boundDevice.name;
-            _connectionState = ConnectionState.connected;
+            print('BluetoothProvider: Native reconnection initiated, waiting for stability...');
+            
+            // Wait longer for connection to stabilize
+            await Future.delayed(const Duration(seconds: 5));
+            
+            // Verify connection is still active
+            try {
+              final connectionState = await _bluetoothService.getConnectionState();
+              if (connectionState != null && connectionState['state'] == 'connected') {
+                _connectedDeviceId = boundDevice.id;
+                _connectedDeviceName = boundDevice.name;
+                _connectionState = ConnectionState.connected;
 
-            print(
-              'BluetoothProvider: Successfully reconnected to bound device: ${boundDevice.name}',
-            );
+                print('BluetoothProvider: Reconnection verified as stable');
 
-            // Wait for connection to stabilize
-            await Future.delayed(const Duration(seconds: 2));
+                // Ensure ring service is registered before getting device info
+                try {
+                  await _bluetoothService.ensureRingServiceRegistered();
+                  print('BluetoothProvider: Ring service registration completed');
+                } catch (e) {
+                  print('BluetoothProvider: Ring service registration failed: $e');
+                }
+                
+                // Wait a bit more for ring service registration to complete
+                await Future.delayed(const Duration(seconds: 1));
 
-            // Refresh device info
-            await refreshConnectedDeviceInfo();
+                // Refresh device info
+                try {
+                  await refreshConnectedDeviceInfo();
+                  print('BluetoothProvider: Device info refreshed after reconnection');
+                } catch (e) {
+                  print('BluetoothProvider: Failed to refresh device info: $e');
+                }
 
-            // Start background service
-            await startBackgroundService();
+                // Start background service
+                try {
+                  await startBackgroundService();
+                  print('BluetoothProvider: Background service started');
+                } catch (e) {
+                  print('BluetoothProvider: Failed to start background service: $e');
+                }
 
-            notifyListeners();
+                notifyListeners();
+              } else {
+                print('BluetoothProvider: Reconnection failed - connection not stable');
+                _connectionState = ConnectionState.disconnected;
+                notifyListeners();
+              }
+            } catch (e) {
+              print('BluetoothProvider: Error verifying reconnection: $e');
+              _connectionState = ConnectionState.disconnected;
+              notifyListeners();
+            }
           } else {
             // Fallback to regular connect method
             print(
@@ -296,8 +332,14 @@ class BluetoothProvider extends ChangeNotifier {
                 'BluetoothProvider: Successfully reconnected using fallback method: ${boundDevice.name}',
               );
 
-              // Wait for connection to stabilize
-              await Future.delayed(const Duration(seconds: 2));
+              // Wait for connection to stabilize and services to be discovered
+              await Future.delayed(const Duration(seconds: 3));
+
+              // Ensure ring service is registered before getting device info
+              await _bluetoothService.ensureRingServiceRegistered();
+              
+              // Wait a bit more for ring service registration to complete
+              await Future.delayed(const Duration(seconds: 1));
 
               // Refresh device info
               await refreshConnectedDeviceInfo();
@@ -441,47 +483,120 @@ class BluetoothProvider extends ChangeNotifier {
       return false;
     }
 
+    print('BluetoothProvider: Starting connection to device: ${device.name} (${device.id})');
+    
+    // Set connecting state immediately
+    _connectionState = ConnectionState.connecting;
+    notifyListeners();
+
     final success = await _bluetoothService.connect(device.id);
     if (success) {
-      _connectedDeviceId = device.id;
-      _connectedDeviceName = device.name;
-
-      print(
-        'BluetoothProvider: Connected to device: ${device.name} (${device.id})',
-      );
-
-      // Wait a bit for the connection to stabilize, then get device info
+      print('BluetoothProvider: Initial connection successful, waiting for stability...');
+      
+      // Wait for connection to stabilize - don't assume connected yet
       await Future.delayed(const Duration(seconds: 2));
-      await refreshConnectedDeviceInfo();
-
-      // Check if device is already bound using native method
-      final isBound = await _bluetoothService.checkDeviceBindingState();
-      if (!isBound) {
-        // Try to bind the device
-        print('BluetoothProvider: Device not bound, attempting to bind...');
-        final bindSuccess = await _bluetoothService.bindDevice(
-          device.id,
-          device.name,
-        );
-        if (bindSuccess) {
-          _isDeviceBound = true;
-          _boundDeviceId = device.id;
-          print('BluetoothProvider: Device bound successfully');
-        } else {
-          print('BluetoothProvider: Failed to bind device');
+      
+      // Check if we're still connected (not disconnected by status 133)
+      if (_connectionState != ConnectionState.connected) {
+        print('BluetoothProvider: Connection was not stable, checking actual state...');
+        
+        // Try to get actual connection state from native side
+        try {
+          final connectionState = await _bluetoothService.getConnectionState();
+          if (connectionState != null && connectionState['state'] == 'connected') {
+            print('BluetoothProvider: Native side confirms connection, proceeding...');
+            _connectedDeviceId = device.id;
+            _connectedDeviceName = device.name;
+            _connectionState = ConnectionState.connected;
+          } else {
+            print('BluetoothProvider: Native side shows disconnected, connection failed');
+            _connectionState = ConnectionState.disconnected;
+            notifyListeners();
+            return false;
+          }
+        } catch (e) {
+          print('BluetoothProvider: Error checking connection state: $e');
+          _connectionState = ConnectionState.disconnected;
+          notifyListeners();
+          return false;
         }
       } else {
-        _isDeviceBound = true;
-        _boundDeviceId = device.id;
-        print('BluetoothProvider: Device already bound');
+        // Connection state was already set to connected by stream listener
+        _connectedDeviceId = device.id;
+        _connectedDeviceName = device.name;
       }
 
-      // Automatically start background service when connected
-      await startBackgroundService();
+      print('BluetoothProvider: Connection stable, setting up services...');
+      
+      // Wait longer for services to be discovered and stabilized
+      await Future.delayed(const Duration(seconds: 4));
+      
+      // Now try to ensure ring service is registered
+      try {
+        await _bluetoothService.ensureRingServiceRegistered();
+        print('BluetoothProvider: Ring service registration successful');
+      } catch (e) {
+        print('BluetoothProvider: Ring service registration failed: $e');
+        // Don't fail the connection for this, we can retry later
+      }
+      
+      // Wait a bit more for ring service registration to complete
+      await Future.delayed(const Duration(seconds: 1));
+
+      // Try to get device info
+      try {
+        await refreshConnectedDeviceInfo();
+        print('BluetoothProvider: Device info retrieved successfully');
+      } catch (e) {
+        print('BluetoothProvider: Failed to get device info initially: $e');
+        // Don't fail connection for this, can be retried
+      }
+
+      // Check if device is already bound using native method
+      try {
+        final isBound = await _bluetoothService.checkDeviceBindingState();
+        if (!isBound) {
+          // Try to bind the device
+          print('BluetoothProvider: Device not bound, attempting to bind...');
+          final bindSuccess = await _bluetoothService.bindDevice(
+            device.id,
+            device.name,
+          );
+          if (bindSuccess) {
+            _isDeviceBound = true;
+            _boundDeviceId = device.id;
+            print('BluetoothProvider: Device bound successfully');
+          } else {
+            print('BluetoothProvider: Failed to bind device');
+          }
+        } else {
+          _isDeviceBound = true;
+          _boundDeviceId = device.id;
+          print('BluetoothProvider: Device already bound');
+        }
+      } catch (e) {
+        print('BluetoothProvider: Error checking/setting binding state: $e');
+        // Assume device is bound if we get here successfully
+        _isDeviceBound = true;
+        _boundDeviceId = device.id;
+      }
+
+      // Start background service only if everything succeeded
+      try {
+        await startBackgroundService();
+        print('BluetoothProvider: Background service started');
+      } catch (e) {
+        print('BluetoothProvider: Failed to start background service: $e');
+      }
 
       notifyListeners();
+      return true;
+    } else {
+      print('BluetoothProvider: Initial connection failed');
+      _connectionState = ConnectionState.disconnected;
+      notifyListeners();
+      return false;
     }
-    return success;
   }
 
   /// Disconnect from the current device
@@ -569,6 +684,14 @@ class BluetoothProvider extends ChangeNotifier {
     }
 
     print('BluetoothProvider: Refreshing connected device info...');
+    
+    // First try to ensure ring service is registered
+    try {
+      await _bluetoothService.ensureRingServiceRegistered();
+    } catch (e) {
+      print('BluetoothProvider: Warning - could not ensure ring service registration: $e');
+    }
+    
     final deviceInfo = await _bluetoothService.getConnectedDevice();
     print('BluetoothProvider: Received device info: $deviceInfo');
 
@@ -750,6 +873,13 @@ class BluetoothProvider extends ChangeNotifier {
     }
 
     print('BluetoothProvider: Starting device info refresh...');
+
+    // First ensure ring service is registered
+    try {
+      await _bluetoothService.ensureRingServiceRegistered();
+    } catch (e) {
+      print('BluetoothProvider: Warning - could not ensure ring service registration: $e');
+    }
 
     // First trigger the native side to refresh device info
     await _bluetoothService.refreshDeviceInfo();

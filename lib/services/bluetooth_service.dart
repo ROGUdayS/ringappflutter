@@ -528,6 +528,18 @@ class BluetoothService {
     }
   }
 
+  /// Ensure ring service is registered (Android only)
+  Future<void> ensureRingServiceRegistered() async {
+    try {
+      if (Platform.isAndroid) {
+        await _channel.invokeMethod('ensureRingServiceRegistered');
+        print('BluetoothService: Ring service registration ensured');
+      }
+    } catch (e) {
+      print('Error ensuring ring service registration: $e');
+    }
+  }
+
   /// Test method to verify plugin is working
   Future<String?> testPlugin() async {
     try {
