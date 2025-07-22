@@ -4,6 +4,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'firebase_options.dart';
 import 'providers/auth_provider.dart';
 import 'providers/bluetooth_provider.dart';
+import 'providers/ios_connection_provider.dart';
 import 'screens/splash_screen.dart';
 import 'screens/dashboard_screen.dart';
 
@@ -25,6 +26,7 @@ class MyApp extends StatelessWidget {
       providers: [
         ChangeNotifierProvider(create: (_) => AuthProvider()),
         ChangeNotifierProvider(create: (_) => BluetoothProvider()),
+        ChangeNotifierProvider(create: (_) => IOSConnectionProvider()),
       ],
       child: MaterialApp(
         title: 'LinkHealth',

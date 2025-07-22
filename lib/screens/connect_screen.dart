@@ -219,23 +219,66 @@ class _ConnectScreenState extends State<ConnectScreen> {
           const SizedBox(height: 32),
           if (!bluetoothProvider.isScanning) ...[
             if (bluetoothProvider.bluetoothState == BluetoothState.unauthorized)
-              ElevatedButton.icon(
-                onPressed: () async {
-                  await bluetoothProvider.checkAndRequestPermissions();
-                },
-                icon: const Icon(Icons.security),
-                label: const Text('Grant Permissions'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.orange,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 24,
-                    vertical: 12,
+              Column(
+                children: [
+                  ElevatedButton.icon(
+                    onPressed: () async {
+                      try {
+                        final success = await bluetoothProvider
+                            .checkAndRequestPermissions();
+                        if (!success) {
+                          // Clear permission cache if request failed
+                          await bluetoothProvider.clearPermissionCache();
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Bluetooth permissions are required to scan for devices. Please grant permissions in Settings.',
+                                ),
+                                backgroundColor: Colors.orange,
+                                duration: Duration(seconds: 4),
+                              ),
+                            );
+                          }
+                        }
+                      } catch (e) {
+                        print(
+                          'ConnectScreen: Error requesting permissions: $e',
+                        );
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Error requesting permissions: $e'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                        }
+                      }
+                    },
+                    icon: const Icon(Icons.security),
+                    label: const Text('Grant Permissions'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.orange,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 24,
+                        vertical: 12,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(25),
+                      ),
+                    ),
                   ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(25),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Bluetooth permissions are required to scan for devices',
+                    style: TextStyle(
+                      color: Colors.white.withOpacity(0.7),
+                      fontSize: 12,
+                    ),
+                    textAlign: TextAlign.center,
                   ),
-                ),
+                ],
               )
             else
               ElevatedButton.icon(
