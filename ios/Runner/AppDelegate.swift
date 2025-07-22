@@ -11,6 +11,9 @@ import FirebaseCore
     FirebaseApp.configure()
     GeneratedPluginRegistrant.register(with: self)
     
+    // Register NexRing service
+    NexRingService.register(with: self.registrar(forPlugin: "NexRingService")!)
+    
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 }

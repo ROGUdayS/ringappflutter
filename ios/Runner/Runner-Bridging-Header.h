@@ -13,6 +13,15 @@
 #import "../NexRingSDK/Libs/BLESDK/Ecg/EcgParamObj.h"
 #import "../NexRingSDK/Libs/BLESDK/Ecg/SrEcgAlgorithmResults.h"
 #import "../NexRingSDK/Libs/BLESDK/Ecg/SrEcgData.h"
-
-// Our custom Bluetooth plugin
-#import "BluetoothPlugin.h"
+#import "../NexRingSDK/Libs/DataBase/DBDevices.h"
+#import "../NexRingSDK/Libs/DataBase/DBHeartRate.h"
+#import "../NexRingSDK/Libs/DataBase/DBHistoryDataSr03.h"
+#import "../NexRingSDK/Libs/DataBase/DBHrv.h"
+#import "../NexRingSDK/Libs/DataBase/DBOxygen.h"
+#import "../NexRingSDK/Libs/DataBase/DBRespiratory.h"
+#import "../NexRingSDK/Libs/DataBase/DBSteps.h"
+#import "../NexRingSDK/Libs/DataBase/DBThermemoter.h"
+#import "../NexRingSDK/Libs/DataBase/DBSleepData.h"
+#import "../NexRingSDK/Libs/SleepStagingV2/StagingDataV2.h"
+#import "../NexRingSDK/Libs/SleepStagingV2/StagingListObj.h"
+#import "../NexRingSDK/Libs/SleepStagingV2/StagingSubObj.h"

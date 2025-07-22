@@ -2,49 +2,65 @@ import 'package:flutter/foundation.dart';
 import 'dart:io';
 import '../services/bluetooth_service.dart';
 import '../services/binding_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class BluetoothProvider extends ChangeNotifier {
   final BluetoothService _bluetoothService = BluetoothService();
   final BindingService _bindingService = BindingService();
 
   // State variables
+  bool _isInitialized = false;
+  bool _isConnected = false;
+  bool _isScanning = false;
   BluetoothState _bluetoothState = BluetoothState.unknown;
   ConnectionState _connectionState = ConnectionState.disconnected;
-  List<BluetoothDevice> _discoveredDevices = [];
-  bool _isScanning = false;
-  bool _isInitialized = false;
   String? _connectedDeviceId;
   String? _connectedDeviceName;
   int _connectedDeviceBattery = 0;
   DateTime? _lastSyncTime;
+
+  // Device information
   String? _deviceFirmwareVersion;
-  int? _deviceSize;
   int? _deviceColor;
+  String? _deviceSize;
   int? _deviceChargingMode;
   int? _deviceBatteryState;
+
+  // Scan results
+  List<BluetoothDevice> _discoveredDevices = [];
+
+  // Binding state
   bool _isDeviceBound = false;
   String? _boundDeviceId;
 
+  // Permission cache
+  bool? _permissionsCached = null;
+  DateTime? _permissionCacheTime;
+  static const Duration _permissionCacheDuration = Duration(minutes: 5);
+
   // Getters
-  BluetoothState get bluetoothState => _bluetoothState;
-  ConnectionState get connectionState => _connectionState;
-  List<BluetoothDevice> get discoveredDevices => _discoveredDevices;
-  bool get isScanning => _isScanning;
   bool get isInitialized => _isInitialized;
-  bool get isConnected => _connectionState == ConnectionState.connected;
+  bool get isConnected => _isConnected;
+  bool get isScanning => _isScanning;
   bool get isConnecting => _connectionState == ConnectionState.connecting;
   bool get isDisconnected => _connectionState == ConnectionState.disconnected;
+  BluetoothState get bluetoothState => _bluetoothState;
+  ConnectionState get connectionState => _connectionState;
   String? get connectedDeviceId => _connectedDeviceId;
   String? get connectedDeviceName => _connectedDeviceName;
   int get connectedDeviceBattery => _connectedDeviceBattery;
   DateTime? get lastSyncTime => _lastSyncTime;
-  String? get deviceFirmwareVersion => _deviceFirmwareVersion;
-  int? get deviceSize => _deviceSize;
-  int? get deviceColor => _deviceColor;
-  int? get deviceChargingMode => _deviceChargingMode;
-  int? get deviceBatteryState => _deviceBatteryState;
+  List<BluetoothDevice> get discoveredDevices => _discoveredDevices;
   bool get isDeviceBound => _isDeviceBound;
   String? get boundDeviceId => _boundDeviceId;
+
+  // Device info getters
+  String? get deviceFirmwareVersion => _deviceFirmwareVersion;
+  int? get deviceColor => _deviceColor;
+  String? get deviceSize => _deviceSize;
+  int? get deviceChargingMode => _deviceChargingMode;
+  int? get deviceBatteryState => _deviceBatteryState;
+
   BluetoothService get bluetoothService =>
       _bluetoothService; // Expose for testing
 
@@ -70,6 +86,16 @@ class BluetoothProvider extends ChangeNotifier {
       _connectionState = state;
       if (state == ConnectionState.connected) {
         _lastSyncTime = DateTime.now();
+        _isConnected = true;
+      } else if (state == ConnectionState.disconnected) {
+        _isConnected = false;
+        // If we have a bound device, attempt reconnection in background
+        if (_isDeviceBound && _boundDeviceId != null) {
+          print(
+            'BluetoothProvider: Device disconnected but bound, attempting reconnection...',
+          );
+          _attemptReconnectInBackground();
+        }
       }
       notifyListeners();
     });
@@ -99,6 +125,9 @@ class BluetoothProvider extends ChangeNotifier {
     // Initialize the service
     _isInitialized = await _bluetoothService.initialize();
 
+    // Load cached permission state first
+    await _loadCachedPermissions();
+
     // Only check if permissions are already granted, don't request them
     if (_isInitialized) {
       await checkPermissionsOnly();
@@ -122,15 +151,101 @@ class BluetoothProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Load cached permission state from SharedPreferences
+  Future<void> _loadCachedPermissions() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cachedPermissions = prefs.getBool('bluetooth_permissions_granted');
+      final cacheTime = prefs.getInt('bluetooth_permissions_cache_time');
+
+      if (cachedPermissions != null && cacheTime != null) {
+        final cacheDateTime = DateTime.fromMillisecondsSinceEpoch(cacheTime);
+        final now = DateTime.now();
+
+        // Check if cache is still valid
+        if (now.difference(cacheDateTime) < _permissionCacheDuration) {
+          _permissionsCached = cachedPermissions;
+          _permissionCacheTime = cacheDateTime;
+          print(
+            'BluetoothProvider: Loaded cached permissions: $_permissionsCached (cached at $_permissionCacheTime)',
+          );
+        } else {
+          print('BluetoothProvider: Permission cache expired, will recheck');
+          _permissionsCached = null;
+          _permissionCacheTime = null;
+        }
+      }
+    } catch (e) {
+      print('BluetoothProvider: Error loading cached permissions: $e');
+      _permissionsCached = null;
+      _permissionCacheTime = null;
+    }
+  }
+
+  /// Save permission state to SharedPreferences
+  Future<void> _saveCachedPermissions(bool granted) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('bluetooth_permissions_granted', granted);
+      await prefs.setInt(
+        'bluetooth_permissions_cache_time',
+        DateTime.now().millisecondsSinceEpoch,
+      );
+
+      _permissionsCached = granted;
+      _permissionCacheTime = DateTime.now();
+      print('BluetoothProvider: Cached permissions: $granted');
+    } catch (e) {
+      print('BluetoothProvider: Error saving cached permissions: $e');
+    }
+  }
+
+  /// Clear permission cache (useful when permissions are denied)
+  Future<void> clearPermissionCache() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('bluetooth_permissions_granted');
+      await prefs.remove('bluetooth_permissions_cache_time');
+
+      _permissionsCached = null;
+      _permissionCacheTime = null;
+      print('BluetoothProvider: Permission cache cleared');
+    } catch (e) {
+      print('BluetoothProvider: Error clearing permission cache: $e');
+    }
+  }
+
   /// Check if permissions are already granted (without requesting)
   Future<bool> checkPermissionsOnly() async {
     if (!_isInitialized) {
       return false;
     }
 
-    // Only check if permissions are already granted
+    // If we have a valid cached permission state, use it
+    if (_permissionsCached != null && _permissionCacheTime != null) {
+      final now = DateTime.now();
+      if (now.difference(_permissionCacheTime!) < _permissionCacheDuration) {
+        print(
+          'BluetoothProvider: Using cached permissions: $_permissionsCached',
+        );
+        if (_permissionsCached!) {
+          _bluetoothState = BluetoothState.on;
+          notifyListeners();
+          return true;
+        } else {
+          _bluetoothState = BluetoothState.unauthorized;
+          notifyListeners();
+          return false;
+        }
+      }
+    }
+
+    // Check current permission state
     final hasPermissions = await _bluetoothService.hasPermissions();
     final isAvailable = await _bluetoothService.isAvailable();
+
+    // Cache the result
+    await _saveCachedPermissions(hasPermissions);
 
     if (hasPermissions && isAvailable) {
       _bluetoothState = BluetoothState.on;
@@ -262,36 +377,47 @@ class BluetoothProvider extends ChangeNotifier {
               .attemptReconnectToBoundDevice(boundDevice.id);
 
           if (connectSuccess) {
-            print('BluetoothProvider: Native reconnection initiated, waiting for stability...');
-            
+            print(
+              'BluetoothProvider: Native reconnection initiated, waiting for stability...',
+            );
+
             // Wait longer for connection to stabilize
             await Future.delayed(const Duration(seconds: 5));
-            
+
             // Verify connection is still active
             try {
-              final connectionState = await _bluetoothService.getConnectionState();
-              if (connectionState != null && connectionState['state'] == 'connected') {
+              final connectionState = await _bluetoothService
+                  .getConnectionState();
+              if (connectionState != null &&
+                  connectionState['state'] == 'connected') {
                 _connectedDeviceId = boundDevice.id;
                 _connectedDeviceName = boundDevice.name;
                 _connectionState = ConnectionState.connected;
+                _isConnected = true;
 
                 print('BluetoothProvider: Reconnection verified as stable');
 
                 // Ensure ring service is registered before getting device info
                 try {
                   await _bluetoothService.ensureRingServiceRegistered();
-                  print('BluetoothProvider: Ring service registration completed');
+                  print(
+                    'BluetoothProvider: Ring service registration completed',
+                  );
                 } catch (e) {
-                  print('BluetoothProvider: Ring service registration failed: $e');
+                  print(
+                    'BluetoothProvider: Ring service registration failed: $e',
+                  );
                 }
-                
+
                 // Wait a bit more for ring service registration to complete
                 await Future.delayed(const Duration(seconds: 1));
 
                 // Refresh device info
                 try {
                   await refreshConnectedDeviceInfo();
-                  print('BluetoothProvider: Device info refreshed after reconnection');
+                  print(
+                    'BluetoothProvider: Device info refreshed after reconnection',
+                  );
                 } catch (e) {
                   print('BluetoothProvider: Failed to refresh device info: $e');
                 }
@@ -301,18 +427,24 @@ class BluetoothProvider extends ChangeNotifier {
                   await startBackgroundService();
                   print('BluetoothProvider: Background service started');
                 } catch (e) {
-                  print('BluetoothProvider: Failed to start background service: $e');
+                  print(
+                    'BluetoothProvider: Failed to start background service: $e',
+                  );
                 }
 
                 notifyListeners();
               } else {
-                print('BluetoothProvider: Reconnection failed - connection not stable');
+                print(
+                  'BluetoothProvider: Reconnection failed - connection not stable',
+                );
                 _connectionState = ConnectionState.disconnected;
+                _isConnected = false;
                 notifyListeners();
               }
             } catch (e) {
               print('BluetoothProvider: Error verifying reconnection: $e');
               _connectionState = ConnectionState.disconnected;
+              _isConnected = false;
               notifyListeners();
             }
           } else {
@@ -327,6 +459,7 @@ class BluetoothProvider extends ChangeNotifier {
               _connectedDeviceId = boundDevice.id;
               _connectedDeviceName = boundDevice.name;
               _connectionState = ConnectionState.connected;
+              _isConnected = true;
 
               print(
                 'BluetoothProvider: Successfully reconnected using fallback method: ${boundDevice.name}',
@@ -337,7 +470,7 @@ class BluetoothProvider extends ChangeNotifier {
 
               // Ensure ring service is registered before getting device info
               await _bluetoothService.ensureRingServiceRegistered();
-              
+
               // Wait a bit more for ring service registration to complete
               await Future.delayed(const Duration(seconds: 1));
 
@@ -387,13 +520,33 @@ class BluetoothProvider extends ChangeNotifier {
       return false;
     }
 
-    // First check if permissions are already granted
+    // First check if we have cached permissions that are still valid
+    if (_permissionsCached != null && _permissionCacheTime != null) {
+      final now = DateTime.now();
+      if (now.difference(_permissionCacheTime!) < _permissionCacheDuration) {
+        print(
+          'BluetoothProvider: Using cached permissions for request check: $_permissionsCached',
+        );
+        if (_permissionsCached!) {
+          final isAvailable = await _bluetoothService.isAvailable();
+          if (isAvailable) {
+            _bluetoothState = BluetoothState.on;
+            notifyListeners();
+            return true;
+          }
+        }
+      }
+    }
+
+    // Check current permission state
     final hasPermissions = await _bluetoothService.hasPermissions();
     if (hasPermissions) {
       final isAvailable = await _bluetoothService.isAvailable();
       if (isAvailable) {
         _bluetoothState = BluetoothState.on;
         notifyListeners();
+        // Cache the successful permission state
+        await _saveCachedPermissions(true);
         return true;
       }
     }
@@ -409,11 +562,15 @@ class BluetoothProvider extends ChangeNotifier {
       // Update Bluetooth state after permissions are granted
       _bluetoothState = BluetoothState.on;
       notifyListeners();
+      // Cache the successful permission state
+      await _saveCachedPermissions(true);
       return true;
     } else {
       if (!permissionsGranted) {
         _bluetoothState = BluetoothState.unauthorized;
         notifyListeners();
+        // Cache the failed permission state
+        await _saveCachedPermissions(false);
       }
       return false;
     }
@@ -483,33 +640,44 @@ class BluetoothProvider extends ChangeNotifier {
       return false;
     }
 
-    print('BluetoothProvider: Starting connection to device: ${device.name} (${device.id})');
-    
+    print(
+      'BluetoothProvider: Starting connection to device: ${device.name} (${device.id})',
+    );
+
     // Set connecting state immediately
     _connectionState = ConnectionState.connecting;
     notifyListeners();
 
     final success = await _bluetoothService.connect(device.id);
     if (success) {
-      print('BluetoothProvider: Initial connection successful, waiting for stability...');
-      
+      print(
+        'BluetoothProvider: Initial connection successful, waiting for stability...',
+      );
+
       // Wait for connection to stabilize - don't assume connected yet
       await Future.delayed(const Duration(seconds: 2));
-      
+
       // Check if we're still connected (not disconnected by status 133)
       if (_connectionState != ConnectionState.connected) {
-        print('BluetoothProvider: Connection was not stable, checking actual state...');
-        
+        print(
+          'BluetoothProvider: Connection was not stable, checking actual state...',
+        );
+
         // Try to get actual connection state from native side
         try {
           final connectionState = await _bluetoothService.getConnectionState();
-          if (connectionState != null && connectionState['state'] == 'connected') {
-            print('BluetoothProvider: Native side confirms connection, proceeding...');
+          if (connectionState != null &&
+              connectionState['state'] == 'connected') {
+            print(
+              'BluetoothProvider: Native side confirms connection, proceeding...',
+            );
             _connectedDeviceId = device.id;
             _connectedDeviceName = device.name;
             _connectionState = ConnectionState.connected;
           } else {
-            print('BluetoothProvider: Native side shows disconnected, connection failed');
+            print(
+              'BluetoothProvider: Native side shows disconnected, connection failed',
+            );
             _connectionState = ConnectionState.disconnected;
             notifyListeners();
             return false;
@@ -527,10 +695,10 @@ class BluetoothProvider extends ChangeNotifier {
       }
 
       print('BluetoothProvider: Connection stable, setting up services...');
-      
+
       // Wait longer for services to be discovered and stabilized
       await Future.delayed(const Duration(seconds: 4));
-      
+
       // Now try to ensure ring service is registered
       try {
         await _bluetoothService.ensureRingServiceRegistered();
@@ -539,7 +707,7 @@ class BluetoothProvider extends ChangeNotifier {
         print('BluetoothProvider: Ring service registration failed: $e');
         // Don't fail the connection for this, we can retry later
       }
-      
+
       // Wait a bit more for ring service registration to complete
       await Future.delayed(const Duration(seconds: 1));
 
@@ -684,14 +852,16 @@ class BluetoothProvider extends ChangeNotifier {
     }
 
     print('BluetoothProvider: Refreshing connected device info...');
-    
+
     // First try to ensure ring service is registered
     try {
       await _bluetoothService.ensureRingServiceRegistered();
     } catch (e) {
-      print('BluetoothProvider: Warning - could not ensure ring service registration: $e');
+      print(
+        'BluetoothProvider: Warning - could not ensure ring service registration: $e',
+      );
     }
-    
+
     final deviceInfo = await _bluetoothService.getConnectedDevice();
     print('BluetoothProvider: Received device info: $deviceInfo');
 
@@ -700,7 +870,9 @@ class BluetoothProvider extends ChangeNotifier {
       _connectedDeviceBattery = deviceInfo['battery'] ?? 0;
       _deviceBatteryState = deviceInfo['batteryState'];
       _deviceFirmwareVersion = deviceInfo['firmwareVersion'];
-      _deviceSize = deviceInfo['deviceSize'];
+      // Convert deviceSize to string if it's an integer (Android SDK returns int)
+      final deviceSizeRaw = deviceInfo['deviceSize'];
+      _deviceSize = deviceSizeRaw != null ? deviceSizeRaw.toString() : null;
       _deviceColor = deviceInfo['deviceColor'];
       _deviceChargingMode = deviceInfo['chargingMode'];
       _lastSyncTime = DateTime.now();
@@ -878,7 +1050,9 @@ class BluetoothProvider extends ChangeNotifier {
     try {
       await _bluetoothService.ensureRingServiceRegistered();
     } catch (e) {
-      print('BluetoothProvider: Warning - could not ensure ring service registration: $e');
+      print(
+        'BluetoothProvider: Warning - could not ensure ring service registration: $e',
+      );
     }
 
     // First trigger the native side to refresh device info

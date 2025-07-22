@@ -1,0 +1,770 @@
+import 'package:flutter/foundation.dart';
+import 'dart:io';
+import '../services/nexring_service.dart';
+import '../services/binding_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class IOSConnectionProvider extends ChangeNotifier {
+  final NexRingService _nexRingService = NexRingService();
+  final BindingService _bindingService = BindingService();
+
+  // State variables
+  bool _isInitialized = false;
+  bool _isConnected = false;
+  String _connectionState = 'disconnected';
+  String? _connectedDeviceId;
+  String? _connectedDeviceName;
+  int _connectedDeviceBattery = 0;
+  Map<String, dynamic>? _deviceInfo;
+  Map<String, dynamic>? _batteryInfo;
+  String _lastEvent = '';
+
+  // Scan state
+  bool _isScanning = false;
+  List<NexRingDevice> _discoveredDevices = [];
+
+  // Binding state
+  bool _isDeviceBound = false;
+  String? _boundDeviceId;
+  String? _boundDeviceName;
+
+  // Permission cache
+  bool? _permissionsCached = null;
+  DateTime? _permissionCacheTime;
+  static const Duration _permissionCacheDuration = Duration(minutes: 5);
+
+  // Getters
+  bool get isInitialized => _isInitialized;
+  bool get isConnected => _isConnected;
+  String get connectionState => _connectionState;
+  String? get connectedDeviceId => _connectedDeviceId;
+  String? get connectedDeviceName => _connectedDeviceName;
+  int get connectedDeviceBattery => _connectedDeviceBattery;
+  Map<String, dynamic>? get deviceInfo => _deviceInfo;
+  Map<String, dynamic>? get batteryInfo => _batteryInfo;
+  String get lastEvent => _lastEvent;
+  NexRingService get nexRingService => _nexRingService;
+
+  // Scan getters
+  bool get isScanning => _isScanning;
+  List<NexRingDevice> get discoveredDevices => _discoveredDevices;
+
+  // Binding getters
+  bool get isDeviceBound => _isDeviceBound;
+  String? get boundDeviceId => _boundDeviceId;
+  String? get boundDeviceName => _boundDeviceName;
+
+  IOSConnectionProvider() {
+    if (Platform.isIOS) {
+      _initialize();
+    }
+  }
+
+  Future<void> _initialize() async {
+    if (Platform.isIOS) {
+      // Load cached permission state first
+      await _loadCachedPermissions();
+
+      final success = await _nexRingService.initialize();
+      _isInitialized = success;
+
+      if (success) {
+        _listenToEvents();
+
+        // Check for existing binding first (fast check)
+        await checkExistingBinding();
+
+        // Check if we're already connected to a device
+        await checkExistingConnection();
+
+        // If we have a bound device but no active connection, try to reconnect immediately
+        if (_isDeviceBound && _boundDeviceId != null && !isConnected) {
+          print(
+            'IOSConnectionProvider: Starting immediate reconnection for bound device...',
+          );
+          // Start reconnection immediately, not in background
+          await attemptReconnectToBoundDevice();
+        }
+      }
+
+      notifyListeners();
+    }
+  }
+
+  /// Load cached permission state from SharedPreferences
+  Future<void> _loadCachedPermissions() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cachedPermissions = prefs.getBool(
+        'ios_bluetooth_permissions_granted',
+      );
+      final cacheTime = prefs.getInt('ios_bluetooth_permissions_cache_time');
+
+      if (cachedPermissions != null && cacheTime != null) {
+        final cacheDateTime = DateTime.fromMillisecondsSinceEpoch(cacheTime);
+        final now = DateTime.now();
+
+        // Check if cache is still valid
+        if (now.difference(cacheDateTime) < _permissionCacheDuration) {
+          _permissionsCached = cachedPermissions;
+          _permissionCacheTime = cacheDateTime;
+          print(
+            'IOSConnectionProvider: Loaded cached permissions: $_permissionsCached (cached at $_permissionCacheTime)',
+          );
+        } else {
+          print(
+            'IOSConnectionProvider: Permission cache expired, will recheck',
+          );
+          _permissionsCached = null;
+          _permissionCacheTime = null;
+        }
+      }
+    } catch (e) {
+      print('IOSConnectionProvider: Error loading cached permissions: $e');
+      _permissionsCached = null;
+      _permissionCacheTime = null;
+    }
+  }
+
+  /// Save permission state to SharedPreferences
+  Future<void> _saveCachedPermissions(bool granted) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('ios_bluetooth_permissions_granted', granted);
+      await prefs.setInt(
+        'ios_bluetooth_permissions_cache_time',
+        DateTime.now().millisecondsSinceEpoch,
+      );
+
+      _permissionsCached = granted;
+      _permissionCacheTime = DateTime.now();
+      print('IOSConnectionProvider: Cached permissions: $granted');
+    } catch (e) {
+      print('IOSConnectionProvider: Error saving cached permissions: $e');
+    }
+  }
+
+  /// Clear permission cache (useful when permissions are denied)
+  Future<void> clearPermissionCache() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('ios_bluetooth_permissions_granted');
+      await prefs.remove('ios_bluetooth_permissions_cache_time');
+
+      _permissionsCached = null;
+      _permissionCacheTime = null;
+      print('IOSConnectionProvider: Permission cache cleared');
+    } catch (e) {
+      print('IOSConnectionProvider: Error clearing permission cache: $e');
+    }
+  }
+
+  /// Check if permissions are already granted (without requesting)
+  Future<bool> checkPermissionsOnly() async {
+    if (!_isInitialized) {
+      return false;
+    }
+
+    // If we have a valid cached permission state, use it
+    if (_permissionsCached != null && _permissionCacheTime != null) {
+      final now = DateTime.now();
+      if (now.difference(_permissionCacheTime!) < _permissionCacheDuration) {
+        print(
+          'IOSConnectionProvider: Using cached permissions: $_permissionsCached',
+        );
+        return _permissionsCached!;
+      }
+    }
+
+    // Check current permission state
+    try {
+      final hasPermissions = await _nexRingService.requestBluetoothPermission();
+      // Cache the result
+      await _saveCachedPermissions(hasPermissions);
+      return hasPermissions;
+    } catch (e) {
+      print('IOSConnectionProvider: Error checking permissions: $e');
+      await _saveCachedPermissions(false);
+      return false;
+    }
+  }
+
+  void _listenToEvents() {
+    _nexRingService.connectionStateStream.listen((state) {
+      print('IOSConnectionProvider: Connection state changed to: $state');
+      _connectionState = state;
+      _isConnected = state == 'connected' || state == 'ready';
+
+      // If device is ready, get device info automatically
+      if (state == 'ready') {
+        print('IOSConnectionProvider: Device ready, getting device info');
+        getDeviceInfo();
+        getBatteryInfo();
+      }
+
+      // If disconnected, clear connection info and attempt reconnection if bound
+      if (state == 'disconnected') {
+        print('IOSConnectionProvider: Device disconnected, clearing info');
+        clearConnectionInfo();
+
+        // If we have a bound device, attempt reconnection in background
+        if (_isDeviceBound && _boundDeviceId != null) {
+          print(
+            'IOSConnectionProvider: Device disconnected but bound, attempting reconnection...',
+          );
+          _attemptReconnectInBackground();
+        }
+      }
+
+      notifyListeners();
+    });
+
+    _nexRingService.scanResultsStream.listen((devices) {
+      print(
+        'IOSConnectionProvider: Received ${devices.length} devices from scan',
+      );
+      _discoveredDevices = devices;
+      notifyListeners();
+    });
+
+    _nexRingService.deviceEventStream.listen((event) {
+      _lastEvent = '${event['type']}: ${event.toString()}';
+
+      if (event['type'] == 'batteryUpdate') {
+        _batteryInfo = event;
+        _connectedDeviceBattery = event['batteryLevel'] ?? 0;
+      } else if (event['type'] == 'deviceInfo') {
+        _deviceInfo = event;
+        // Update device name from device info if available
+        if (event['name'] != null && event['name'].toString().isNotEmpty) {
+          _connectedDeviceName = event['name'];
+        }
+      } else if (event['type'] == 'disconnected') {
+        print('IOSConnectionProvider: Received disconnect event');
+        _isConnected = false;
+        _connectionState = 'disconnected';
+        clearConnectionInfo();
+      }
+
+      notifyListeners();
+    });
+  }
+
+  /// Update connection info when device connects
+  void updateConnectionInfo(String deviceId, String deviceName) {
+    _connectedDeviceId = deviceId;
+    _connectedDeviceName = deviceName;
+    notifyListeners();
+  }
+
+  /// Clear connection info when device disconnects
+  void clearConnectionInfo() {
+    _connectedDeviceId = null;
+    _connectedDeviceName = null;
+    _connectedDeviceBattery = 0;
+    _deviceInfo = null;
+    _batteryInfo = null;
+    _isConnected = false;
+    _connectionState = 'disconnected';
+    notifyListeners();
+  }
+
+  /// Get device information
+  Future<Map<String, dynamic>?> getDeviceInfo() async {
+    if (Platform.isIOS && _isConnected) {
+      final info = await _nexRingService.getDeviceInfo();
+      if (info != null) {
+        _deviceInfo = info;
+        // Update device name from device info if available
+        if (info['name'] != null && info['name'].toString().isNotEmpty) {
+          _connectedDeviceName = info['name'];
+        }
+        notifyListeners();
+      }
+      return info;
+    }
+    return null;
+  }
+
+  /// Get battery information
+  Future<Map<String, dynamic>?> getBatteryInfo() async {
+    if (Platform.isIOS && _isConnected) {
+      final info = await _nexRingService.getBatteryInfo();
+      if (info != null) {
+        _batteryInfo = info;
+        _connectedDeviceBattery = info['batteryLevel'] ?? 0;
+        notifyListeners();
+      }
+      return info;
+    }
+    return null;
+  }
+
+  /// Bind device
+  Future<bool> bindDevice() async {
+    if (Platform.isIOS && _isConnected) {
+      final success = await _nexRingService.bindDevice();
+
+      if (success &&
+          _connectedDeviceId != null &&
+          _connectedDeviceName != null) {
+        // Persist binding state
+        await _bindingService.bindDevice(
+          _connectedDeviceId!,
+          _connectedDeviceName!,
+        );
+        _isDeviceBound = true;
+        _boundDeviceId = _connectedDeviceId;
+        _boundDeviceName = _connectedDeviceName;
+        print(
+          'IOSConnectionProvider: Device bound and binding state persisted: $_connectedDeviceName ($_connectedDeviceId)',
+        );
+        notifyListeners();
+      }
+
+      return success;
+    }
+    return false;
+  }
+
+  /// Unbind device
+  Future<bool> unbindDevice() async {
+    if (Platform.isIOS && _isConnected) {
+      print('IOSConnectionProvider: Unbinding device...');
+      final success = await _nexRingService.unbindDevice();
+      print('IOSConnectionProvider: Unbind result: $success');
+
+      if (success) {
+        // Clear binding state
+        await _bindingService.unbindDevice();
+        _isDeviceBound = false;
+        _boundDeviceId = null;
+        _boundDeviceName = null;
+        print(
+          'IOSConnectionProvider: Device unbound and binding state cleared',
+        );
+        notifyListeners();
+      } else {
+        print('IOSConnectionProvider: Failed to unbind device');
+      }
+
+      return success;
+    } else {
+      print('IOSConnectionProvider: Cannot unbind - not connected or not iOS');
+      return false;
+    }
+  }
+
+  /// Disconnect from current device
+  Future<bool> disconnect() async {
+    if (Platform.isIOS) {
+      print('IOSConnectionProvider: Disconnecting device...');
+      final success = await _nexRingService.disconnect();
+      print('IOSConnectionProvider: Disconnect result: $success');
+
+      if (success) {
+        print(
+          'IOSConnectionProvider: Device disconnected successfully, clearing connection info',
+        );
+        clearConnectionInfo();
+      } else {
+        print('IOSConnectionProvider: Failed to disconnect device');
+      }
+
+      return success;
+    } else {
+      print('IOSConnectionProvider: Cannot disconnect - not iOS');
+      return false;
+    }
+  }
+
+  /// Forget device (unbind and disconnect using native implementation)
+  Future<bool> forgetDevice() async {
+    if (Platform.isIOS) {
+      print('IOSConnectionProvider: Starting forget device process...');
+
+      try {
+        // Use the native forgetDevice method which safely handles both unbind and disconnect
+        final success = await _nexRingService.forgetDevice();
+
+        if (success) {
+          print('IOSConnectionProvider: Device forgotten successfully');
+          // Clear local state as well
+          clearConnectionInfo();
+          // Clear binding state
+          await _bindingService.unbindDevice();
+          _isDeviceBound = false;
+          _boundDeviceId = null;
+          _boundDeviceName = null;
+          notifyListeners();
+        } else {
+          print('IOSConnectionProvider: Failed to forget device');
+        }
+
+        return success;
+      } catch (e) {
+        print('IOSConnectionProvider: Error during forget device: $e');
+        return false;
+      }
+    } else {
+      print('IOSConnectionProvider: Cannot forget device - not iOS');
+      return false;
+    }
+  }
+
+  /// Factory reset device
+  Future<bool> factoryResetDevice() async {
+    if (Platform.isIOS && _isConnected) {
+      final success = await _nexRingService.factoryResetDevice();
+      return success;
+    }
+    return false;
+  }
+
+  /// Shutdown device
+  Future<bool> shutdownDevice() async {
+    if (Platform.isIOS && _isConnected) {
+      final success = await _nexRingService.shutdownDevice();
+      return success;
+    }
+    return false;
+  }
+
+  /// Reboot device
+  Future<bool> rebootDevice() async {
+    if (Platform.isIOS && _isConnected) {
+      final success = await _nexRingService.rebootDevice();
+      return success;
+    }
+    return false;
+  }
+
+  /// Check firmware update
+  Future<Map<String, dynamic>?> checkFirmwareUpdate() async {
+    if (Platform.isIOS && _isConnected) {
+      final result = await _nexRingService.checkFirmwareUpdate();
+      return result;
+    }
+    return null;
+  }
+
+  /// Connect to a specific device
+  Future<bool> connect(String deviceId) async {
+    if (Platform.isIOS) {
+      print('IOSConnectionProvider: Connecting to device: $deviceId');
+
+      final success = await _nexRingService.connect(deviceId);
+      if (success) {
+        print('IOSConnectionProvider: Connection initiated successfully');
+
+        // Wait for connection to stabilize
+        await Future.delayed(const Duration(seconds: 3));
+
+        // Check if connection is successful
+        final connectedDevice = await _nexRingService.getConnectedDevice();
+        if (connectedDevice != null && connectedDevice['isConnected'] == true) {
+          _connectedDeviceId = deviceId;
+          _connectedDeviceName = connectedDevice['name'] as String?;
+          _connectionState = 'connected';
+          _isConnected = true;
+
+          print('IOSConnectionProvider: Connection established successfully');
+
+          // Get device info
+          await getDeviceInfo();
+          await getBatteryInfo();
+
+          notifyListeners();
+          return true;
+        } else {
+          print(
+            'IOSConnectionProvider: Connection failed - device not connected',
+          );
+          _connectionState = 'disconnected';
+          _isConnected = false;
+          notifyListeners();
+          return false;
+        }
+      } else {
+        print('IOSConnectionProvider: Failed to initiate connection');
+        return false;
+      }
+    }
+    return false;
+  }
+
+  /// Bind new device
+  Future<bool> bindNewDevice() async {
+    if (Platform.isIOS && _isConnected) {
+      final success = await _nexRingService.bindNewDevice();
+      return success;
+    }
+    return false;
+  }
+
+  /// Start scanning for devices
+  Future<bool> startScan() async {
+    if (Platform.isIOS) {
+      print('IOSConnectionProvider: Starting scan...');
+
+      // First check if we have cached permissions that are still valid
+      if (_permissionsCached != null && _permissionCacheTime != null) {
+        final now = DateTime.now();
+        if (now.difference(_permissionCacheTime!) < _permissionCacheDuration) {
+          print(
+            'IOSConnectionProvider: Using cached permissions for scan: $_permissionsCached',
+          );
+          if (!_permissionsCached!) {
+            print(
+              'IOSConnectionProvider: Cached permissions show denied, cannot scan',
+            );
+            return false;
+          }
+        }
+      }
+
+      // Check current permissions if cache is invalid or missing
+      final hasPermissions = await checkPermissionsOnly();
+      if (!hasPermissions) {
+        print('IOSConnectionProvider: No permissions, cannot scan');
+        return false;
+      }
+
+      _isScanning = true;
+      _discoveredDevices.clear();
+      notifyListeners();
+
+      final success = await _nexRingService.startScan();
+      print('IOSConnectionProvider: Scan start result: $success');
+      if (!success) {
+        _isScanning = false;
+        notifyListeners();
+      }
+      return success;
+    }
+    return false;
+  }
+
+  /// Stop scanning for devices
+  Future<bool> stopScan() async {
+    if (Platform.isIOS) {
+      print('IOSConnectionProvider: Stopping scan...');
+      final success = await _nexRingService.stopScan();
+      _isScanning = false;
+      notifyListeners();
+      print('IOSConnectionProvider: Scan stop result: $success');
+      return success;
+    }
+    return false;
+  }
+
+  /// Clear discovered devices
+  void clearDiscoveredDevices() {
+    _discoveredDevices.clear();
+    notifyListeners();
+  }
+
+  /// Check for existing binding state
+  Future<void> checkExistingBinding() async {
+    try {
+      final bindingInfo = await _bindingService.getBindingInfo();
+      if (bindingInfo != null) {
+        _boundDeviceId = bindingInfo['deviceId'] as String?;
+        _boundDeviceName = bindingInfo['deviceName'] as String?;
+        _isDeviceBound = true;
+        print(
+          'IOSConnectionProvider: Found existing binding for device: $_boundDeviceId ($_boundDeviceName)',
+        );
+        notifyListeners();
+      } else {
+        _isDeviceBound = false;
+        _boundDeviceId = null;
+        _boundDeviceName = null;
+        print('IOSConnectionProvider: No existing binding found');
+      }
+    } catch (e) {
+      print('IOSConnectionProvider: Error checking existing binding: $e');
+    }
+  }
+
+  /// Check if we're already connected to a device
+  Future<void> checkExistingConnection() async {
+    try {
+      final connectedDevice = await _nexRingService.getConnectedDevice();
+      if (connectedDevice != null) {
+        final deviceId = connectedDevice['id'] as String?;
+        final deviceName = connectedDevice['name'] as String?;
+        final isConnected = connectedDevice['isConnected'] as bool? ?? false;
+
+        print(
+          'IOSConnectionProvider: Existing connection state: connected=$isConnected, device: $deviceId',
+        );
+
+        if (isConnected && deviceId != null) {
+          _connectedDeviceId = deviceId;
+          _connectedDeviceName = deviceName;
+          _connectionState = 'connected';
+          _isConnected = true;
+
+          // Try to get device info
+          await getDeviceInfo();
+          await getBatteryInfo();
+
+          print(
+            'IOSConnectionProvider: Restored connection to device: $deviceName ($deviceId)',
+          );
+        }
+      }
+    } catch (e) {
+      print('IOSConnectionProvider: Error checking existing connection: $e');
+    }
+  }
+
+  /// Attempt to reconnect to a bound device
+  Future<void> attemptReconnectToBoundDevice() async {
+    if (!_isInitialized || _boundDeviceId == null || isConnected) {
+      return;
+    }
+
+    print(
+      'IOSConnectionProvider: Attempting to reconnect to bound device: $_boundDeviceId',
+    );
+
+    try {
+      // First check if we have permissions
+      final hasPermissions = await checkPermissionsOnly();
+      if (!hasPermissions) {
+        print('IOSConnectionProvider: No permissions, cannot reconnect');
+        return;
+      }
+
+      // Start scanning to find the bound device
+      _isScanning = true;
+      notifyListeners();
+
+      final scanSuccess = await _nexRingService.startScan();
+      if (!scanSuccess) {
+        print('IOSConnectionProvider: Failed to start scan for reconnection');
+        _isScanning = false;
+        notifyListeners();
+        return;
+      }
+
+      // Wait for the device to be discovered
+      bool deviceFound = false;
+      int attempts = 0;
+      const maxAttempts = 30; // 30 seconds timeout
+
+      while (!deviceFound && attempts < maxAttempts) {
+        await Future.delayed(const Duration(seconds: 1));
+        attempts++;
+
+        // Check if the bound device is in discovered devices
+        final boundDevice = _discoveredDevices.firstWhere(
+          (device) => device.id == _boundDeviceId,
+          orElse: () =>
+              NexRingDevice(id: '', name: '', rssi: -100, isConnectable: false),
+        );
+
+        if (boundDevice.id.isNotEmpty) {
+          deviceFound = true;
+          print(
+            'IOSConnectionProvider: Found bound device: ${boundDevice.name}',
+          );
+
+          // Stop scanning
+          await _nexRingService.stopScan();
+          _isScanning = false;
+          notifyListeners();
+
+          // Attempt to connect
+          print('IOSConnectionProvider: Attempting reconnection...');
+          final connectSuccess = await _nexRingService.connect(boundDevice.id);
+
+          if (connectSuccess) {
+            print(
+              'IOSConnectionProvider: Reconnection initiated, waiting for stability...',
+            );
+
+            // Wait longer for connection to stabilize
+            await Future.delayed(const Duration(seconds: 5));
+
+            // Verify connection is still active
+            try {
+              final connectedDevice = await _nexRingService
+                  .getConnectedDevice();
+              if (connectedDevice != null &&
+                  connectedDevice['isConnected'] == true) {
+                _connectedDeviceId = boundDevice.id;
+                _connectedDeviceName = boundDevice.name;
+                _connectionState = 'connected';
+                _isConnected = true;
+
+                print('IOSConnectionProvider: Reconnection verified as stable');
+
+                // Get device info
+                try {
+                  await getDeviceInfo();
+                  await getBatteryInfo();
+                  print(
+                    'IOSConnectionProvider: Device info refreshed after reconnection',
+                  );
+                } catch (e) {
+                  print(
+                    'IOSConnectionProvider: Failed to refresh device info: $e',
+                  );
+                }
+
+                notifyListeners();
+              } else {
+                print(
+                  'IOSConnectionProvider: Reconnection failed - connection not stable',
+                );
+                _connectionState = 'disconnected';
+                _isConnected = false;
+                notifyListeners();
+              }
+            } catch (e) {
+              print('IOSConnectionProvider: Error verifying reconnection: $e');
+              _connectionState = 'disconnected';
+              _isConnected = false;
+              notifyListeners();
+            }
+          } else {
+            print('IOSConnectionProvider: Failed to reconnect to bound device');
+          }
+          break;
+        }
+      }
+
+      if (!deviceFound) {
+        print(
+          'IOSConnectionProvider: Bound device not found after $maxAttempts seconds',
+        );
+        await _nexRingService.stopScan();
+        _isScanning = false;
+        notifyListeners();
+      }
+    } catch (e) {
+      print('IOSConnectionProvider: Error during reconnection attempt: $e');
+      _isScanning = false;
+      notifyListeners();
+    }
+  }
+
+  /// Attempt to reconnect to bound device in background (non-blocking)
+  void _attemptReconnectInBackground() {
+    Future.delayed(const Duration(seconds: 2), () async {
+      if (_boundDeviceId != null && !isConnected) {
+        print('IOSConnectionProvider: Starting background reconnection...');
+        await attemptReconnectToBoundDevice();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _nexRingService.dispose();
+    super.dispose();
+  }
+}

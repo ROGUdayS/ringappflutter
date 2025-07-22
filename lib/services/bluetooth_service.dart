@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/services.dart';
 import 'binding_service.dart';
+import 'nexring_service.dart';
 
 enum BluetoothState {
   unknown,
@@ -73,6 +74,9 @@ class BluetoothService {
 
   // Binding service for persistent binding state
   final BindingService _bindingService = BindingService();
+
+  // NexRing service for iOS
+  final NexRingService _nexRingService = NexRingService();
 
   // Stream controllers
   final StreamController<BluetoothState> _bluetoothStateController =
@@ -232,8 +236,8 @@ class BluetoothService {
         final result = await _channel.invokeMethod('initialize');
         return result ?? false;
       } else if (Platform.isIOS) {
-        final result = await _channel.invokeMethod('initialize');
-        return result ?? false;
+        final result = await _nexRingService.initialize();
+        return result;
       }
       return false;
     } catch (e) {
@@ -305,8 +309,8 @@ class BluetoothService {
         final result = await _channel.invokeMethod('requestPermissions');
         return result ?? false;
       } else if (Platform.isIOS) {
-        final result = await _channel.invokeMethod('requestPermissions');
-        return result ?? false;
+        final result = await _nexRingService.requestBluetoothPermission();
+        return result;
       }
       return false;
     } catch (e) {
@@ -343,8 +347,8 @@ class BluetoothService {
       } else if (Platform.isIOS) {
         _isScanning = true;
         _discoveredDevices.clear();
-        final result = await _channel.invokeMethod('startScan');
-        return result ?? false;
+        final result = await _nexRingService.startScan();
+        return result;
       }
       return false;
     } catch (e) {
@@ -362,9 +366,9 @@ class BluetoothService {
         _isScanning = false;
         return result ?? false;
       } else if (Platform.isIOS) {
-        final result = await _channel.invokeMethod('stopScan');
+        final result = await _nexRingService.stopScan();
         _isScanning = false;
-        return result ?? false;
+        return result;
       }
       return false;
     } catch (e) {
@@ -383,10 +387,8 @@ class BluetoothService {
         });
         return result ?? false;
       } else if (Platform.isIOS) {
-        final result = await _channel.invokeMethod('connect', {
-          'deviceId': deviceId,
-        });
-        return result ?? false;
+        final result = await _nexRingService.connect(deviceId);
+        return result;
       }
       return false;
     } catch (e) {
@@ -402,8 +404,8 @@ class BluetoothService {
         final result = await _channel.invokeMethod('disconnect');
         return result ?? false;
       } else if (Platform.isIOS) {
-        final result = await _channel.invokeMethod('disconnect');
-        return result ?? false;
+        final result = await _nexRingService.disconnect();
+        return result;
       }
       return false;
     } catch (e) {
@@ -461,8 +463,8 @@ class BluetoothService {
         final result = await _channel.invokeMethod('startBatteryMonitoring');
         return result ?? false;
       } else if (Platform.isIOS) {
-        final result = await _channel.invokeMethod('startBatteryMonitoring');
-        return result ?? false;
+        final result = await _nexRingService.startBatteryMonitoring();
+        return result;
       }
       return false;
     } catch (e) {
@@ -478,8 +480,8 @@ class BluetoothService {
         final result = await _channel.invokeMethod('stopBatteryMonitoring');
         return result ?? false;
       } else if (Platform.isIOS) {
-        final result = await _channel.invokeMethod('stopBatteryMonitoring');
-        return result ?? false;
+        final result = await _nexRingService.stopBatteryMonitoring();
+        return result;
       }
       return false;
     } catch (e) {
@@ -505,7 +507,7 @@ class BluetoothService {
         }
         return null;
       } else if (Platform.isIOS) {
-        final result = await _channel.invokeMethod('getConnectedDevice');
+        final result = await _nexRingService.getConnectedDevice();
         return result;
       }
       return null;
@@ -521,10 +523,38 @@ class BluetoothService {
       if (Platform.isAndroid) {
         await _channel.invokeMethod('refreshDeviceInfo');
       } else if (Platform.isIOS) {
-        await _channel.invokeMethod('refreshDeviceInfo');
+        await _nexRingService.refreshDeviceInfo();
       }
     } catch (e) {
       print('Error refreshing device info: $e');
+    }
+  }
+
+  /// Get device information (iOS only)
+  Future<Map<String, dynamic>?> getDeviceInfo() async {
+    try {
+      if (Platform.isIOS) {
+        final result = await _nexRingService.getDeviceInfo();
+        return result;
+      }
+      return null;
+    } catch (e) {
+      print('Error getting device info: $e');
+      return null;
+    }
+  }
+
+  /// Get battery information (iOS only)
+  Future<Map<String, dynamic>?> getBatteryInfo() async {
+    try {
+      if (Platform.isIOS) {
+        final result = await _nexRingService.getBatteryInfo();
+        return result;
+      }
+      return null;
+    } catch (e) {
+      print('Error getting battery info: $e');
+      return null;
     }
   }
 
@@ -610,7 +640,7 @@ class BluetoothService {
       if (Platform.isAndroid) {
         await _channel.invokeMethod('bindNewDevice');
       } else if (Platform.isIOS) {
-        await _channel.invokeMethod('bindNewDevice');
+        await _nexRingService.bindDevice();
       }
     } catch (e) {
       print('Error binding new device: $e');
@@ -634,7 +664,7 @@ class BluetoothService {
       if (Platform.isAndroid) {
         await _channel.invokeMethod('bindNewDevice');
       } else if (Platform.isIOS) {
-        await _channel.invokeMethod('bindNewDevice');
+        await _nexRingService.bindDevice();
       }
 
       // If successful, persist the binding state
@@ -656,7 +686,7 @@ class BluetoothService {
       if (Platform.isAndroid) {
         await _channel.invokeMethod('unbindDevice');
       } else if (Platform.isIOS) {
-        await _channel.invokeMethod('unbindDevice');
+        await _nexRingService.unbindDevice();
       }
 
       // Clear the binding state
@@ -676,8 +706,8 @@ class BluetoothService {
         final result = await _channel.invokeMethod('checkBindingState');
         return result ?? false;
       } else if (Platform.isIOS) {
-        final result = await _channel.invokeMethod('checkBindingState');
-        return result ?? false;
+        final result = await _nexRingService.checkBindingState();
+        return result;
       }
       return false;
     } catch (e) {
@@ -696,11 +726,8 @@ class BluetoothService {
         );
         return result ?? false;
       } else if (Platform.isIOS) {
-        final result = await _channel.invokeMethod(
-          'attemptReconnectToBoundDevice',
-          {'deviceId': deviceId},
-        );
-        return result ?? false;
+        final result = await _nexRingService.attemptReconnect();
+        return result;
       }
       return false;
     } catch (e) {
@@ -805,6 +832,7 @@ class BluetoothService {
     _bluetoothStateController.close();
     _scanResultsController.close();
     _connectionStateController.close();
+    _nexRingService.dispose();
   }
 
   /// Filter devices based on platform-specific requirements
