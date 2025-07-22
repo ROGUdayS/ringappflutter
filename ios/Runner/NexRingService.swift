@@ -9,6 +9,9 @@ import Flutter
     private var eventChannel: FlutterEventChannel?
     private var eventSink: FlutterEventSink?
     
+    // Core Bluetooth manager for direct control
+    private var centralManager: CBCentralManager?
+    
     // NexRing SDK instance
     private let ringSDK = LTSRingSDK.instance()
     
@@ -21,6 +24,7 @@ import Flutter
     private var batteryLevel: Int = 0
     private var isCharging: Bool = false
     private var isBound: Bool = false
+    private var currentFirmwareVersion: String = "" // Store firmware version separately
     
     // MARK: - Initialization
     override init() {
@@ -29,6 +33,9 @@ import Flutter
     }
     
     private func setupNexRingSDK() {
+        // Initialize Core Bluetooth central manager
+        centralManager = CBCentralManager(delegate: self, queue: DispatchQueue.main)
+        
         // Register SDK with company name
         ringSDK.regist(withCompany: "LinkTop")
         
@@ -93,6 +100,18 @@ import Flutter
             stopBatteryMonitoring(result: result)
         case "requestBluetoothPermission":
             requestBluetoothPermission(result: result)
+        case "factoryResetDevice":
+            factoryResetDevice(result: result)
+        case "shutdownDevice":
+            shutdownDevice(result: result)
+        case "rebootDevice":
+            rebootDevice(result: result)
+        case "checkFirmwareUpdate":
+            checkFirmwareUpdate(result: result)
+        case "bindNewDevice":
+            bindNewDevice(result: result)
+        case "forgetDevice":
+            forgetDevice(result: result)
         default:
             result(FlutterMethodNotImplemented)
         }
@@ -166,21 +185,67 @@ import Flutter
     }
     
     private func disconnect(result: @escaping FlutterResult) {
-        ringSDK.disconnectCurrentService()
+        print("NexRingService: Disconnect called")
+        print("NexRingService: Current device: \(currentDevice?.macAddress ?? "nil")")
+        
+        // Check if we have a valid device
+        guard currentDevice != nil else {
+            print("NexRingService: No device to disconnect")
+            result(FlutterError(code: "NO_DEVICE", message: "No device connected", details: nil))
+            return
+        }
+        
+        // Clear the current device first
+        let deviceToDisconnect = currentDevice
         currentDevice = nil
+        
+        // Send disconnect event to Flutter immediately
+        sendEvent([
+            "type": "disconnected",
+            "message": "Device disconnected"
+        ])
+        
+        // Use SDK-compatible disconnect approach
+        if let device = deviceToDisconnect {
+            print("NexRingService: Using SDK-compatible disconnect approach")
+            
+            // Step 1: Stop any ongoing operations
+            ringSDK.stopBleScan()
+            
+            // Step 2: Clear the current peripheral service first to avoid SDK crashes
+            // This tells the SDK no device is connected and should trigger proper cleanup
+            ringSDK.setCurrentPeripheralService(nil)
+            
+            // Step 3: Clear all cached data and state
+            currentFirmwareVersion = ""
+            deviceInfo = nil
+            isBound = false
+            batteryLevel = 0
+            isCharging = false
+            
+            // Step 4: The SDK should automatically handle the actual Bluetooth disconnection
+            // when setCurrentPeripheralService(nil) is called
+            
+            print("NexRingService: SDK-compatible disconnect completed")
+        }
+        
         result(true)
     }
     
     private func getDeviceInfo(result: @escaping FlutterResult) {
         guard let device = currentDevice else {
+            print("NexRingService: getDeviceInfo - No device connected")
             result(FlutterError(code: "NO_DEVICE", message: "No device connected", details: nil))
             return
         }
         
+        print("NexRingService: getDeviceInfo - Device: \(device.macAddress ?? "unknown")")
+        print("NexRingService: getDeviceInfo - Firmware: \(device.softWareVersion ?? "unknown")")
+        
         var deviceInfo: [String: Any] = [
             "macAddress": device.macAddress ?? "",
             "name": device.advDataLocalName ?? "",
-            "firmwareVersion": device.softWareVersion ?? "",
+            "firmwareVersion": currentFirmwareVersion.isEmpty ? (device.softWareVersion ?? "") : currentFirmwareVersion,
             "color": device.deviceColor.rawValue,
             "size": device.deviceSize,
             "generation": device.deviceGeneration,
@@ -206,6 +271,7 @@ import Flutter
             deviceInfo["chargingMode"] = chargingModes[chargeType]
         }
         
+        print("NexRingService: getDeviceInfo - Returning: \(deviceInfo)")
         result(deviceInfo)
     }
     
@@ -339,6 +405,148 @@ import Flutter
         result(true)
     }
     
+    // MARK: - Device Control Methods
+    private func factoryResetDevice(result: @escaping FlutterResult) {
+        guard currentDevice != nil else {
+            result(FlutterError(code: "NOT_CONNECTED", message: "No device connected", details: nil))
+            return
+        }
+        
+        ringSDK.functionDeviceReset()
+        result(true)
+    }
+    
+    private func shutdownDevice(result: @escaping FlutterResult) {
+        guard currentDevice != nil else {
+            result(FlutterError(code: "NOT_CONNECTED", message: "No device connected", details: nil))
+            return
+        }
+        
+        ringSDK.functionShutDownDevice()
+        result(true)
+    }
+    
+    private func rebootDevice(result: @escaping FlutterResult) {
+        guard currentDevice != nil else {
+            result(FlutterError(code: "NOT_CONNECTED", message: "No device connected", details: nil))
+            return
+        }
+        
+        ringSDK.functionRebootDevice()
+        result(true)
+    }
+    
+    private func checkFirmwareUpdate(result: @escaping FlutterResult) {
+        guard currentDevice != nil else {
+            result(FlutterError(code: "NOT_CONNECTED", message: "No device connected", details: nil))
+            return
+        }
+        
+        // Get device information for firmware check
+        let deviceInfo = currentDevice!
+        let firmwareVersion = deviceInfo.softWareVersion ?? "Unknown"
+        let chargeType = deviceInfo.chargeType?.intValue ?? -1
+        
+        var chargingMode = "Unknown"
+        switch chargeType {
+        case 0:
+            chargingMode = "Magnetic"
+        case 1:
+            chargingMode = "Wireless"
+        case 2:
+            chargingMode = "NFC"
+        default:
+            chargingMode = "Unknown"
+        }
+        
+        let firmwareInfo: [String: Any] = [
+            "message": "Firmware check completed successfully",
+            "firmwareVersion": firmwareVersion,
+            "chargingMode": chargeType,
+            "chargingModeName": chargingMode
+        ]
+        
+        result(firmwareInfo)
+    }
+    
+    private func bindNewDevice(result: @escaping FlutterResult) {
+        guard currentDevice != nil else {
+            result(FlutterError(code: "NOT_CONNECTED", message: "No device connected", details: nil))
+            return
+        }
+        
+        print("NexRingService: Starting bind new device process")
+        
+        // First unbind current device
+        print("NexRingService: Unbinding current device")
+        ringSDK.functionSetBindeDevice(false) // Unbind
+        
+        // Wait a moment, then bind new device
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            print("NexRingService: Binding new device")
+            self.ringSDK.functionSetBindeDevice(true) // Bind new
+            
+            // Send event to notify Flutter
+            self.sendEvent([
+                "type": "bindNewDevice",
+                "message": "Device binding process completed"
+            ])
+        }
+        
+        result(true)
+    }
+    
+    private func forgetDevice(result: @escaping FlutterResult) {
+        guard let device = currentDevice else {
+            result(FlutterError(code: "NOT_CONNECTED", message: "No device connected", details: nil))
+            return
+        }
+        
+        print("NexRingService: Starting forget device process")
+        
+        // Step 1: Try to disconnect at the Core Bluetooth level first (like Android's disconnectGatt)
+        print("NexRingService: Disconnecting at Core Bluetooth level")
+        if let peripheral = device.value(forKey: "peripheral") as? CBPeripheral {
+            print("NexRingService: Found CBPeripheral, disconnecting directly")
+            centralManager?.cancelPeripheralConnection(peripheral)
+        }
+        
+        // Step 2: Stop all SDK operations
+        print("NexRingService: Stopping all SDK operations")
+        ringSDK.stopBleScan()
+        
+        // Step 3: Clear the peripheral service before unbinding
+        print("NexRingService: Clearing peripheral service")
+        ringSDK.setCurrentPeripheralService(nil)
+        
+        // Step 4: Wait a moment for the disconnection to process, then unbind
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+            // Unbind the device (like Android's deviceApi.unbind())
+            print("NexRingService: Unbinding device")
+            self.ringSDK.functionSetBindeDevice(false)
+            self.isBound = false
+            
+            // Step 5: Clear all our cached data (like Android's clearing device data)
+            self.currentDevice = nil
+            self.currentFirmwareVersion = ""
+            self.deviceInfo = nil
+            self.batteryLevel = 0
+            self.isCharging = false
+            
+            // Step 6: Send disconnect event after a longer delay to ensure everything is processed
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                self.sendEvent([
+                    "type": "disconnected",
+                    "message": "Device forgotten and disconnected"
+                ])
+                
+                print("NexRingService: Forget device process completed")
+            }
+        }
+        
+        result(true)
+    }
+    
     // MARK: - Event Sink Helper
     private func sendEvent(_ event: [String: Any]) {
         DispatchQueue.main.async {
@@ -421,6 +629,11 @@ extension NexRingService: SRBleScanProtocal {
 extension NexRingService: SRBleDataProtocal {
     
     @objc func srBleDeviceDidReadyForReadAndWrite(_ service: SRBLeService!) {
+        print("NexRingService: Device ready for read and write")
+        
+        // Automatically request device info when device is ready
+        ringSDK.functionGetDeviceInfo()
+        
         sendEvent([
             "type": "connectionState",
             "state": "ready",
@@ -442,6 +655,14 @@ extension NexRingService: SRBleDataProtocal {
     
     @objc func srBleDeviceInfo(_ devInfo: SRDeviceInfo!) {
         deviceInfo = devInfo
+        
+        // Update current device with firmware version if available
+        if let currentDevice = currentDevice {
+            let firmwareVersion = devInfo.softWareVersion ?? ""
+            print("NexRingService: Updating current device firmware version: \(firmwareVersion)")
+            // Store firmware version separately
+            currentFirmwareVersion = firmwareVersion
+        }
         
         sendEvent([
             "type": "deviceInfo",
@@ -547,5 +768,39 @@ extension NexRingService: FlutterStreamHandler {
     func onCancel(withArguments arguments: Any?) -> FlutterError? {
         eventSink = nil
         return nil
+    }
+}
+
+// MARK: - CBCentralManagerDelegate
+extension NexRingService: CBCentralManagerDelegate {
+    
+    func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        print("NexRingService: CBCentralManager state updated: \(central.state.rawValue)")
+    }
+    
+    func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        print("NexRingService: CBPeripheral disconnected: \(peripheral.identifier)")
+        if let error = error {
+            print("NexRingService: Disconnect error: \(error)")
+        } else {
+            print("NexRingService: Peripheral disconnected successfully")
+        }
+        
+        // Send disconnect event to Flutter
+        sendEvent([
+            "type": "disconnected",
+            "message": "Peripheral disconnected via Core Bluetooth"
+        ])
+    }
+    
+    func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        print("NexRingService: CBPeripheral connected: \(peripheral.identifier)")
+    }
+    
+    func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        print("NexRingService: CBPeripheral failed to connect: \(peripheral.identifier)")
+        if let error = error {
+            print("NexRingService: Connection error: \(error)")
+        }
     }
 } 

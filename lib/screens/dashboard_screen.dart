@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:provider/provider.dart';
+import 'dart:io';
 import '../providers/auth_provider.dart';
 import '../providers/bluetooth_provider.dart';
+import '../providers/ios_connection_provider.dart';
 import 'auth_screen.dart';
 import 'connect_modal.dart';
 import 'device_management_screen.dart';
@@ -16,6 +18,25 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   int _selectedIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    // Ensure iOS SDK is initialized when dashboard loads
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (Platform.isIOS) {
+        final iosProvider = Provider.of<IOSConnectionProvider>(
+          context,
+          listen: false,
+        );
+        // Ensure SDK is initialized
+        if (!iosProvider.isInitialized) {
+          print('DashboardScreen: Initializing iOS SDK');
+          iosProvider.nexRingService.initialize();
+        }
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -81,106 +102,213 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _buildRingStatus() {
-    return Consumer<BluetoothProvider>(
-      builder: (context, bluetoothProvider, child) {
-        final isConnected = bluetoothProvider.isConnected;
-        final deviceName =
-            bluetoothProvider.connectedDeviceName ?? 'Smart Ring One';
-        final batteryLevel = bluetoothProvider.connectedDeviceBattery ?? 85;
-        final lastSync = bluetoothProvider.getTimeSinceLastSync();
+    if (Platform.isIOS) {
+      return Consumer<IOSConnectionProvider>(
+        builder: (context, iosProvider, child) {
+          final isConnected = iosProvider.isConnected;
+          final deviceName =
+              iosProvider.connectedDeviceName ?? 'Smart Ring One';
+          final batteryLevel = iosProvider.connectedDeviceBattery;
+          final lastSync = 'Just now'; // iOS doesn't have last sync time yet
 
-        return Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: const Color.fromARGB(255, 44, 44, 59),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Row(
-            children: [
-              // Ring icon
-              Container(
-                width: 48,
-                height: 48,
-                child: Image.asset(
-                  'assets/icons/cyan-green.png',
+          return Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: const Color.fromARGB(255, 44, 44, 59),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: [
+                // Ring icon
+                Container(
                   width: 48,
                   height: 48,
-                  fit: BoxFit.contain,
-                ),
-              ),
-              const SizedBox(width: 12),
-              // Device info
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      deviceName,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                      ),
-                    ),
-                    Text(
-                      isConnected ? 'Connected' : 'Not connected',
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: isConnected ? Colors.green : Colors.grey,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    Text(
-                      isConnected ? 'Last synced: $lastSync' : 'Tap to connect',
-                      style: TextStyle(fontSize: 12, color: Colors.grey[600]),
-                    ),
-                  ],
-                ),
-              ),
-              // Battery indicator
-              if (isConnected) ...[
-                _buildCupertinoBatteryIndicator(
-                  batteryLevel,
-                  bluetoothProvider.deviceBatteryState == 1,
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  '$batteryLevel%',
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                    color: Colors.white,
+                  child: Image.asset(
+                    'assets/icons/cyan-green.png',
+                    width: 48,
+                    height: 48,
+                    fit: BoxFit.contain,
                   ),
                 ),
-              ] else ...[
-                ElevatedButton(
-                  onPressed: () {
-                    showModalBottomSheet(
-                      context: context,
-                      isScrollControlled: true,
-                      backgroundColor: Colors.transparent,
-                      builder: (context) => const ConnectModal(),
-                    );
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.blue,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 8,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
+                const SizedBox(width: 12),
+                // Device info
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        deviceName,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
+                        ),
+                      ),
+                      Text(
+                        isConnected ? 'Connected' : 'Not connected',
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: isConnected ? Colors.green : Colors.grey,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      Text(
+                        isConnected
+                            ? 'Last synced: $lastSync'
+                            : 'Tap to connect',
+                        style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                      ),
+                    ],
+                  ),
+                ),
+                // Battery indicator or Connect button
+                if (isConnected && batteryLevel > 0) ...[
+                  _buildCupertinoBatteryIndicator(
+                    batteryLevel,
+                    iosProvider.batteryInfo?['isCharging'] ?? false,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    '$batteryLevel%',
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: Colors.white,
                     ),
                   ),
-                  child: const Text('Connect'),
-                ),
+                ] else ...[
+                  ElevatedButton(
+                    onPressed: () {
+                      showModalBottomSheet(
+                        context: context,
+                        isScrollControlled: true,
+                        backgroundColor: Colors.transparent,
+                        builder: (context) => const ConnectModal(),
+                      );
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.blue,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 8,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                    child: const Text('Connect'),
+                  ),
+                ],
               ],
-            ],
-          ),
-        );
-      },
-    );
+            ),
+          );
+        },
+      );
+    } else {
+      return Consumer<BluetoothProvider>(
+        builder: (context, bluetoothProvider, child) {
+          final isConnected = bluetoothProvider.isConnected;
+          final deviceName =
+              bluetoothProvider.connectedDeviceName ?? 'Smart Ring One';
+          final batteryLevel = bluetoothProvider.connectedDeviceBattery ?? 85;
+          final lastSync = bluetoothProvider.getTimeSinceLastSync();
+
+          return Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: const Color.fromARGB(255, 44, 44, 59),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: [
+                // Ring icon
+                Container(
+                  width: 48,
+                  height: 48,
+                  child: Image.asset(
+                    'assets/icons/cyan-green.png',
+                    width: 48,
+                    height: 48,
+                    fit: BoxFit.contain,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                // Device info
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        deviceName,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
+                        ),
+                      ),
+                      Text(
+                        isConnected ? 'Connected' : 'Not connected',
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: isConnected ? Colors.green : Colors.grey,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      Text(
+                        isConnected
+                            ? 'Last synced: $lastSync'
+                            : 'Tap to connect',
+                        style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                      ),
+                    ],
+                  ),
+                ),
+                // Battery indicator
+                if (isConnected) ...[
+                  _buildCupertinoBatteryIndicator(
+                    batteryLevel,
+                    bluetoothProvider.deviceBatteryState == 1,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    '$batteryLevel%',
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: Colors.white,
+                    ),
+                  ),
+                ] else ...[
+                  ElevatedButton(
+                    onPressed: () {
+                      showModalBottomSheet(
+                        context: context,
+                        isScrollControlled: true,
+                        backgroundColor: Colors.transparent,
+                        builder: (context) => const ConnectModal(),
+                      );
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.blue,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 8,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                    child: const Text('Connect'),
+                  ),
+                ],
+              ],
+            ),
+          );
+        },
+      );
+    }
   }
 
   Widget _buildHomeTab() {

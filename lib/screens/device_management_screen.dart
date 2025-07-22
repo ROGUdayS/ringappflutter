@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:provider/provider.dart';
+import 'dart:io';
 import '../providers/bluetooth_provider.dart';
+import '../providers/ios_connection_provider.dart';
 
 class DeviceManagementScreen extends StatefulWidget {
   const DeviceManagementScreen({super.key});
@@ -18,14 +20,23 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
     super.initState();
     // Refresh device information when screen opens
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      final provider = Provider.of<BluetoothProvider>(context, listen: false);
-      await provider.refreshDeviceInfo();
+      if (Platform.isIOS) {
+        final iosProvider = Provider.of<IOSConnectionProvider>(
+          context,
+          listen: false,
+        );
+        await iosProvider.getDeviceInfo();
+        await iosProvider.getBatteryInfo();
+      } else {
+        final provider = Provider.of<BluetoothProvider>(context, listen: false);
+        await provider.refreshDeviceInfo();
 
-      // Check background service status
-      final isRunning = await provider.isBackgroundServiceRunning();
-      setState(() {
-        _isBackgroundServiceRunning = isRunning;
-      });
+        // Check background service status (Android only)
+        final isRunning = await provider.isBackgroundServiceRunning();
+        setState(() {
+          _isBackgroundServiceRunning = isRunning;
+        });
+      }
     });
   }
 
@@ -73,51 +84,42 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
           IconButton(
             onPressed: () async {
               print('DeviceManagementScreen: Refresh button pressed');
-              await Provider.of<BluetoothProvider>(
-                context,
-                listen: false,
-              ).refreshDeviceInfo();
-              print('DeviceManagementScreen: Refresh completed');
+              if (Platform.isIOS) {
+                final iosProvider = Provider.of<IOSConnectionProvider>(
+                  context,
+                  listen: false,
+                );
+                await iosProvider.getDeviceInfo();
+                await iosProvider.getBatteryInfo();
+                print('DeviceManagementScreen: iOS refresh completed');
+              } else {
+                await Provider.of<BluetoothProvider>(
+                  context,
+                  listen: false,
+                ).refreshDeviceInfo();
+                print('DeviceManagementScreen: Android refresh completed');
+              }
             },
             icon: const Icon(Icons.refresh, color: Colors.white, size: 20),
             tooltip: 'Refresh Info',
           ),
         ],
       ),
-      body: Consumer<BluetoothProvider>(
-        builder: (context, bluetoothProvider, child) {
-          // Debug: Print current device data
-          print(
-            'DeviceManagementScreen: Device data - Battery: ${bluetoothProvider.connectedDeviceBattery}%, Firmware: ${bluetoothProvider.deviceFirmwareVersion}, Size: ${bluetoothProvider.deviceSize}, Color: ${bluetoothProvider.deviceColor}',
-          );
-
-          return SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              children: [
-                // Device Icon and Name
-                _buildDeviceHeader(bluetoothProvider),
-                const SizedBox(height: 40),
-
-                // Device Information Section
-                _buildDeviceInformationSection(bluetoothProvider),
-                const SizedBox(height: 30),
-
-                // Quick Actions Section
-                _buildQuickActionsSection(bluetoothProvider),
-                const SizedBox(height: 40),
-
-                // Forget Device Button
-                _buildForgetDeviceButton(bluetoothProvider),
-              ],
+      body: Platform.isIOS
+          ? Consumer<IOSConnectionProvider>(
+              builder: (context, iosProvider, child) {
+                return _buildDeviceContent(iosProvider);
+              },
+            )
+          : Consumer<BluetoothProvider>(
+              builder: (context, bluetoothProvider, child) {
+                return _buildDeviceContent(bluetoothProvider);
+              },
             ),
-          );
-        },
-      ),
     );
   }
 
-  Widget _buildDeviceHeader(BluetoothProvider bluetoothProvider) {
+  Widget _buildDeviceHeader(dynamic provider) {
     return Column(
       children: [
         // Device Icon using custom image
@@ -133,7 +135,7 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
 
         // Device Name
         Text(
-          bluetoothProvider.connectedDeviceName ?? 'Smart Ring Pro',
+          provider.connectedDeviceName ?? '--',
           style: const TextStyle(
             fontSize: 24,
             fontWeight: FontWeight.bold,
@@ -173,14 +175,18 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
                   alignment: Alignment.center,
                   children: [
                     _buildCupertinoBatteryIndicator(
-                      bluetoothProvider.connectedDeviceBattery,
-                      bluetoothProvider.deviceBatteryState == 1,
+                      provider.connectedDeviceBattery,
+                      Platform.isIOS
+                          ? (provider.batteryInfo?['isCharging'] ?? false)
+                          : (provider.deviceBatteryState == 1),
                     ),
                   ],
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  '${bluetoothProvider.connectedDeviceBattery}%',
+                  provider.connectedDeviceBattery > 0
+                      ? '${provider.connectedDeviceBattery}%'
+                      : '--',
                   style: const TextStyle(fontSize: 16, color: Colors.white),
                 ),
               ],
@@ -191,7 +197,7 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
     );
   }
 
-  Widget _buildDeviceInformationSection(BluetoothProvider bluetoothProvider) {
+  Widget _buildDeviceInformationSection(dynamic provider) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -205,38 +211,54 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
         ),
         const SizedBox(height: 16),
 
-        _buildInfoRow(
-          'Device Information',
-          _getDeviceInfoText(bluetoothProvider),
-        ),
-        _buildInfoRow(
-          'Model Number',
-          bluetoothProvider.connectedDeviceId ?? '--',
-        ),
+        _buildInfoRow('Device Information', _getDeviceInfoText(provider)),
+        _buildInfoRow('Model Number', provider.connectedDeviceId ?? '--'),
         _buildInfoRow(
           'Firmware Version',
-          bluetoothProvider.deviceFirmwareVersion ?? '--',
+          Platform.isIOS
+              ? _getIOSFirmwareVersion(provider.deviceInfo?['firmwareVersion'])
+              : (provider.deviceFirmwareVersion ?? '--'),
         ),
         _buildInfoRow(
           'Charging Mode',
-          _getChargingModeName(bluetoothProvider.deviceChargingMode),
+          Platform.isIOS
+              ? _getIOSChargingModeName(provider.deviceInfo?['chargingMode'])
+              : _getChargingModeName(provider.deviceChargingMode),
         ),
       ],
     );
   }
 
-  String _getDeviceInfoText(BluetoothProvider bluetoothProvider) {
-    final color = _getDeviceColorName(bluetoothProvider.deviceColor);
-    final size = bluetoothProvider.deviceSize;
-
-    if (color == 'Unknown' && size == null) {
+  String _getDeviceInfoText(dynamic provider) {
+    if (Platform.isIOS) {
+      // iOS provider has deviceInfo map
+      final deviceInfo = provider.deviceInfo;
+      if (deviceInfo != null) {
+        final color = deviceInfo['colorName'];
+        final size = deviceInfo['size'];
+        if (color != null && size != null) {
+          return '$color - Size $size';
+        } else if (color != null) {
+          return color;
+        } else if (size != null) {
+          return 'Size $size';
+        }
+      }
       return '--';
-    } else if (color == 'Unknown') {
-      return 'Size $size';
-    } else if (size == null) {
-      return color;
     } else {
-      return '$color - Size $size';
+      // Android provider has separate properties
+      final color = _getDeviceColorName(provider.deviceColor);
+      final size = provider.deviceSize;
+
+      if (color == 'Unknown' && size == null) {
+        return '--';
+      } else if (color == 'Unknown') {
+        return 'Size $size';
+      } else if (size == null) {
+        return color;
+      } else {
+        return '$color - Size $size';
+      }
     }
   }
 
@@ -263,7 +285,7 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
     );
   }
 
-  Widget _buildQuickActionsSection(BluetoothProvider bluetoothProvider) {
+  Widget _buildQuickActionsSection(dynamic provider) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -277,62 +299,324 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
         ),
         const SizedBox(height: 16),
 
-        // Auto-Connect Toggle in sized box
-        _buildAutoConnectToggle(bluetoothProvider),
-        const SizedBox(height: 16),
+        // Auto-Connect Toggle (Android only)
+        if (!Platform.isIOS) ...[
+          _buildAutoConnectToggle(provider),
+          const SizedBox(height: 16),
+        ],
 
-        // Simple action items without containers
-        _buildSimpleActionItem(
-          'Factory Reset',
-          () => _showConfirmationDialog(
+        // Platform-specific actions
+        if (Platform.isIOS) ...[
+          // iOS-specific actions - now including all Android actions
+          _buildSimpleActionItem(
             'Factory Reset',
-            'This will erase all data on the device. Are you sure?',
-            () {
-              bluetoothProvider.factoryResetDevice();
-              Navigator.of(context).pop();
-            },
+            () => _showConfirmationDialog(
+              'Factory Reset',
+              'This will erase all data on the device. Are you sure?',
+              () async {
+                final success = await provider.factoryResetDevice();
+                if (success) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Device factory reset successfully'),
+                      backgroundColor: Colors.green,
+                    ),
+                  );
+                } else {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Failed to factory reset device'),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                }
+                Navigator.of(context).pop();
+              },
+            ),
           ),
-        ),
-        _buildSimpleActionItem(
-          'Shutdown Device',
-          () => _showConfirmationDialog(
+          _buildSimpleActionItem(
             'Shutdown Device',
-            'Are you sure you want to shutdown the device?',
-            () {
-              bluetoothProvider.shutdownDevice();
-              Navigator.of(context).pop();
-            },
+            () => _showConfirmationDialog(
+              'Shutdown Device',
+              'Are you sure you want to shutdown the device?',
+              () async {
+                final success = await provider.shutdownDevice();
+                if (success) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Device shutdown successfully'),
+                      backgroundColor: Colors.green,
+                    ),
+                  );
+                } else {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Failed to shutdown device'),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                }
+                Navigator.of(context).pop();
+              },
+            ),
           ),
-        ),
-        _buildSimpleActionItem(
-          'Reboot Device',
-          () => _showConfirmationDialog(
+          _buildSimpleActionItem(
             'Reboot Device',
-            'Are you sure you want to reboot the device?',
-            () {
-              bluetoothProvider.rebootDevice();
-              Navigator.of(context).pop();
-            },
+            () => _showConfirmationDialog(
+              'Reboot Device',
+              'Are you sure you want to reboot the device?',
+              () async {
+                final success = await provider.rebootDevice();
+                if (success) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Device rebooted successfully'),
+                      backgroundColor: Colors.green,
+                    ),
+                  );
+                } else {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Failed to reboot device'),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                }
+                Navigator.of(context).pop();
+              },
+            ),
           ),
-        ),
-        _buildSimpleActionItem(
-          'Bind New',
-          () => _showConfirmationDialog(
-            'Bind New Device',
-            'Are you sure you want to bind to a new device?',
-            () {
-              bluetoothProvider.bindNewDevice();
-              Navigator.of(context).pop();
-            },
+          _buildSimpleActionItem(
+            'Bind New',
+            () => _showConfirmationDialog(
+              'Bind New Device',
+              'Are you sure you want to bind to a new device?',
+              () async {
+                final success = await provider.bindNewDevice();
+                if (success) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('New device bound successfully'),
+                      backgroundColor: Colors.green,
+                    ),
+                  );
+                } else {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Failed to bind new device'),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                }
+                Navigator.of(context).pop();
+              },
+            ),
           ),
-        ),
+          _buildSimpleActionItem('Firmware Update', () async {
+            try {
+              final result = await provider.checkFirmwareUpdate();
+              if (result != null && result is Map) {
+                if (result.containsKey('error')) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Error: ${result['error']}'),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                } else {
+                  final message =
+                      result['message'] as String? ??
+                      'Firmware check completed';
+                  final chargingMode = result['chargingMode'] as int?;
+                  final firmwareVersion = result['firmwareVersion'] as String?;
+
+                  showDialog(
+                    context: context,
+                    builder: (BuildContext context) {
+                      return AlertDialog(
+                        backgroundColor: const Color(0xFF1A1A2E),
+                        title: const Text(
+                          'Firmware Information',
+                          style: TextStyle(color: Colors.white),
+                        ),
+                        content: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              message,
+                              style: const TextStyle(color: Colors.white70),
+                            ),
+                            const SizedBox(height: 10),
+                            if (firmwareVersion != null)
+                              Text(
+                                'Current Firmware: $firmwareVersion',
+                                style: const TextStyle(color: Colors.white70),
+                              ),
+                            const SizedBox(height: 10),
+                            const Text(
+                              'Important: Select the correct firmware based on your device\'s charging mode to avoid damage.',
+                              style: TextStyle(
+                                color: Color(0xFF4ECDC4),
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ],
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.of(context).pop(),
+                            child: const Text(
+                              'OK',
+                              style: TextStyle(color: Color(0xFF4ECDC4)),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  );
+                }
+              }
+            } catch (e) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text('Error checking firmware: $e'),
+                  backgroundColor: Colors.red,
+                ),
+              );
+            }
+          }),
+        ] else ...[
+          // Android-specific actions
+          _buildSimpleActionItem(
+            'Factory Reset',
+            () => _showConfirmationDialog(
+              'Factory Reset',
+              'This will erase all data on the device. Are you sure?',
+              () {
+                provider.factoryResetDevice();
+                Navigator.of(context).pop();
+              },
+            ),
+          ),
+          _buildSimpleActionItem(
+            'Shutdown Device',
+            () => _showConfirmationDialog(
+              'Shutdown Device',
+              'Are you sure you want to shutdown the device?',
+              () {
+                provider.shutdownDevice();
+                Navigator.of(context).pop();
+              },
+            ),
+          ),
+          _buildSimpleActionItem(
+            'Reboot Device',
+            () => _showConfirmationDialog(
+              'Reboot Device',
+              'Are you sure you want to reboot the device?',
+              () {
+                provider.rebootDevice();
+                Navigator.of(context).pop();
+              },
+            ),
+          ),
+          _buildSimpleActionItem(
+            'Bind New',
+            () => _showConfirmationDialog(
+              'Bind New Device',
+              'Are you sure you want to bind to a new device?',
+              () {
+                provider.bindNewDevice();
+                Navigator.of(context).pop();
+              },
+            ),
+          ),
+          _buildSimpleActionItem('Firmware Update', () async {
+            try {
+              final result = await provider.bluetoothService
+                  .checkFirmwareUpdate();
+              if (result != null && result is Map) {
+                if (result.containsKey('error')) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Error: ${result['error']}'),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                } else {
+                  final message =
+                      result['message'] as String? ??
+                      'Firmware check completed';
+                  final chargingMode = result['chargingMode'] as int?;
+                  final firmwareVersion = result['firmwareVersion'] as String?;
+
+                  showDialog(
+                    context: context,
+                    builder: (BuildContext context) {
+                      return AlertDialog(
+                        backgroundColor: const Color(0xFF1A1A2E),
+                        title: const Text(
+                          'Firmware Information',
+                          style: TextStyle(color: Colors.white),
+                        ),
+                        content: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              message,
+                              style: const TextStyle(color: Colors.white70),
+                            ),
+                            const SizedBox(height: 10),
+                            if (firmwareVersion != null)
+                              Text(
+                                'Current Firmware: $firmwareVersion',
+                                style: const TextStyle(color: Colors.white70),
+                              ),
+                            const SizedBox(height: 10),
+                            const Text(
+                              'Important: Select the correct firmware based on your device\'s charging mode to avoid damage.',
+                              style: TextStyle(
+                                color: Color(0xFF4ECDC4),
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ],
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.of(context).pop(),
+                            child: const Text(
+                              'OK',
+                              style: TextStyle(color: Color(0xFF4ECDC4)),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  );
+                }
+              }
+            } catch (e) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text('Error checking firmware: $e'),
+                  backgroundColor: Colors.red,
+                ),
+              );
+            }
+          }),
+        ],
+
+        // Common disconnect action for both platforms
         _buildSimpleActionItem(
           'Disconnect',
           () => _showConfirmationDialog(
             'Disconnect Device',
             'Are you sure you want to disconnect from the device? You can reconnect later.',
             () async {
-              final success = await bluetoothProvider.disconnectDevice();
+              final success = await provider.disconnect();
               if (success) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
@@ -352,85 +636,11 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
             },
           ),
         ),
-        _buildSimpleActionItem('Firmware Update', () async {
-          try {
-            final result = await bluetoothProvider.bluetoothService
-                .checkFirmwareUpdate();
-            if (result != null && result is Map) {
-              if (result.containsKey('error')) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('Error: ${result['error']}'),
-                    backgroundColor: Colors.red,
-                  ),
-                );
-              } else {
-                final message =
-                    result['message'] as String? ?? 'Firmware check completed';
-                final chargingMode = result['chargingMode'] as int?;
-                final firmwareVersion = result['firmwareVersion'] as String?;
-
-                showDialog(
-                  context: context,
-                  builder: (BuildContext context) {
-                    return AlertDialog(
-                      backgroundColor: const Color(0xFF1A1A2E),
-                      title: const Text(
-                        'Firmware Information',
-                        style: TextStyle(color: Colors.white),
-                      ),
-                      content: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            message,
-                            style: const TextStyle(color: Colors.white70),
-                          ),
-                          const SizedBox(height: 10),
-                          if (firmwareVersion != null)
-                            Text(
-                              'Current Firmware: $firmwareVersion',
-                              style: const TextStyle(color: Colors.white70),
-                            ),
-                          const SizedBox(height: 10),
-                          const Text(
-                            'Important: Select the correct firmware based on your device\'s charging mode to avoid damage.',
-                            style: TextStyle(
-                              color: Color(0xFF4ECDC4),
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ],
-                      ),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.of(context).pop(),
-                          child: const Text(
-                            'OK',
-                            style: TextStyle(color: Color(0xFF4ECDC4)),
-                          ),
-                        ),
-                      ],
-                    );
-                  },
-                );
-              }
-            }
-          } catch (e) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text('Error checking firmware: $e'),
-                backgroundColor: Colors.red,
-              ),
-            );
-          }
-        }),
       ],
     );
   }
 
-  Widget _buildAutoConnectToggle(BluetoothProvider bluetoothProvider) {
+  Widget _buildAutoConnectToggle(dynamic provider) {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -474,8 +684,7 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
 
               if (value) {
                 // Start background service
-                final success = await bluetoothProvider
-                    .startBackgroundService();
+                final success = await provider.startBackgroundService();
                 if (!success) {
                   setState(() {
                     _isBackgroundServiceRunning = false;
@@ -496,7 +705,7 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
                 }
               } else {
                 // Stop background service
-                final success = await bluetoothProvider.stopBackgroundService();
+                final success = await provider.stopBackgroundService();
                 if (!success) {
                   setState(() {
                     _isBackgroundServiceRunning = true;
@@ -562,7 +771,7 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
     );
   }
 
-  Widget _buildForgetDeviceButton(BluetoothProvider bluetoothProvider) {
+  Widget _buildForgetDeviceButton(dynamic provider) {
     return SizedBox(
       width: double.infinity,
       child: TextButton(
@@ -570,7 +779,42 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
           'Forget Device',
           'This will remove the device binding and connection history. You will need to reconnect and bind the device again. Are you sure?',
           () async {
-            final success = await bluetoothProvider.forgetDevice();
+            bool success = false;
+            String errorMessage = '';
+
+            if (Platform.isIOS) {
+              // For iOS, use the combined forgetDevice method
+              print(
+                'DeviceManagementScreen: Starting forget device process for iOS',
+              );
+
+              try {
+                success = await provider.forgetDevice();
+                if (!success) {
+                  errorMessage = 'Failed to forget device';
+                }
+              } catch (e) {
+                print('DeviceManagementScreen: Error during forget device: $e');
+                errorMessage = 'Error: $e';
+                success = false;
+              }
+            } else {
+              // For Android, use the forgetDevice method
+              print(
+                'DeviceManagementScreen: Starting forget device process for Android',
+              );
+              try {
+                success = await provider.forgetDevice();
+                if (!success) {
+                  errorMessage = 'Failed to forget device';
+                }
+              } catch (e) {
+                print('DeviceManagementScreen: Error during forget device: $e');
+                errorMessage = 'Error: $e';
+                success = false;
+              }
+            }
+
             if (success) {
               ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(
@@ -581,8 +825,12 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
               Navigator.of(context).pop();
             } else {
               ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Failed to forget device'),
+                SnackBar(
+                  content: Text(
+                    errorMessage.isNotEmpty
+                        ? errorMessage
+                        : 'Failed to forget device',
+                  ),
                   backgroundColor: Colors.red,
                 ),
               );
@@ -754,5 +1002,59 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
       default:
         return '--';
     }
+  }
+
+  String _getIOSChargingModeName(dynamic chargingMode) {
+    if (chargingMode == null) return '--';
+
+    // Handle both string and int values
+    if (chargingMode is String) {
+      return chargingMode;
+    } else if (chargingMode is int) {
+      switch (chargingMode) {
+        case 0:
+          return 'Unknown';
+        case 1:
+          return 'Magnetic';
+        case 2:
+          return 'Wireless';
+        case 3:
+          return 'NFC';
+        default:
+          return '--';
+      }
+    }
+    return '--';
+  }
+
+  String _getIOSFirmwareVersion(String? firmwareVersion) {
+    if (firmwareVersion == null || firmwareVersion.isEmpty) {
+      return '--';
+    }
+    return firmwareVersion;
+  }
+
+  Widget _buildDeviceContent(dynamic provider) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        children: [
+          // Device Icon and Name
+          _buildDeviceHeader(provider),
+          const SizedBox(height: 40),
+
+          // Device Information Section
+          _buildDeviceInformationSection(provider),
+          const SizedBox(height: 30),
+
+          // Quick Actions Section
+          _buildQuickActionsSection(provider),
+          const SizedBox(height: 40),
+
+          // Forget Device Button
+          _buildForgetDeviceButton(provider),
+        ],
+      ),
+    );
   }
 }
