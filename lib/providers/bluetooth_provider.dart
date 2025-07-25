@@ -902,6 +902,47 @@ class BluetoothProvider extends ChangeNotifier {
     }
   }
 
+  /// Get battery information and update charging status
+  Future<void> getBatteryInfo() async {
+    try {
+      if (!_isConnected) {
+        print('BluetoothProvider: Cannot get battery info - not connected');
+        return;
+      }
+
+      final batteryInfo = await _bluetoothService.getBatteryInfo();
+      if (batteryInfo != null) {
+        // Update battery level
+        final batteryLevel = batteryInfo['level'];
+        if (batteryLevel != null) {
+          _connectedDeviceBattery = batteryLevel;
+        }
+
+        // Update battery state (charging status)
+        final batteryState = batteryInfo['state'];
+        if (batteryState != null) {
+          final oldState = _deviceBatteryState;
+          _deviceBatteryState = batteryState;
+          final isCharging = batteryState == 1;
+          print(
+            'BluetoothProvider: Battery state updated from $oldState to $_deviceBatteryState (${isCharging ? "charging" : "discharging"})',
+          );
+
+          // Notify listeners of battery state change
+          if (oldState != batteryState) {
+            print(
+              'BluetoothProvider: Battery state changed, notifying listeners',
+            );
+          }
+        }
+
+        notifyListeners();
+      }
+    } catch (e) {
+      print('BluetoothProvider: Error getting battery info: $e');
+    }
+  }
+
   /// Check if a device is the currently connected device
   bool isConnectedDevice(BluetoothDevice device) {
     return _connectedDeviceId == device.id && isConnected;

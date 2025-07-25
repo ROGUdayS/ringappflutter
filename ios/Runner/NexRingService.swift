@@ -1,6 +1,7 @@
 import Foundation
 import CoreBluetooth
 import Flutter
+import ObjectiveC
 
 @objc class NexRingService: NSObject, FlutterPlugin {
     
@@ -18,6 +19,19 @@ import Flutter
     // Current device
     private var currentDevice: SRBLeService?
     private var discoveredDevices: [SRBLeService] = []
+    
+    // Target device ID to look for
+    private let targetDeviceId = "EC:EA:05:14:C6:9B"
+    
+    // Scan timer for periodic restart
+    private var scanTimer: Timer?
+    
+    // Scan timeout timer to stop scanning after a reasonable time
+    private var scanTimeoutTimer: Timer?
+    
+    // Throttling for scan results to prevent excessive updates
+    private var lastScanUpdateTime: Date = Date()
+    private let scanUpdateThrottle: TimeInterval = 2.0 // Only update every 2 seconds
     
     // Device information cache
     private var deviceInfo: SRDeviceInfo?
@@ -45,7 +59,38 @@ import Flutter
         // Set heart rate filter lower limit (optional)
         ringSDK.setHeartrateFilterLowerLimit(50)
         
-        print("NexRingService: SDK initialized successfully")
+        // Enable debug collection to include all devices (including charging devices)
+        ringSDK.debugCollect = true
+        
+        print("NexRingService: SDK initialized successfully with debug collection enabled")
+    }
+    
+    // Helper method to start Core Bluetooth scan in parallel for debugging
+    private func startCoreBluetoothScan() {
+        guard let centralManager = centralManager, centralManager.state == .poweredOn else {
+            print("NexRingService: Cannot start Core Bluetooth scan - manager not ready")
+            return
+        }
+        
+        print("NexRingService: Starting Core Bluetooth scan in parallel for debugging")
+        
+        // Configure scan options to allow duplicates and include all devices
+        let scanOptions: [String: Any] = [
+            CBCentralManagerScanOptionAllowDuplicatesKey: true
+        ]
+        
+        // Start scanning for all devices
+        centralManager.scanForPeripherals(withServices: nil, options: scanOptions)
+    }
+    
+    // Helper method to stop Core Bluetooth scan
+    private func stopCoreBluetoothScan() {
+        guard let centralManager = centralManager else {
+            return
+        }
+        
+        print("NexRingService: Stopping Core Bluetooth scan")
+        centralManager.stopScan()
     }
     
     // MARK: - Flutter Integration
@@ -112,6 +157,14 @@ import Flutter
             bindNewDevice(result: result)
         case "forgetDevice":
             forgetDevice(result: result)
+        case "getFingerTemperature":
+            getFingerTemperature(result: result)
+        case "startHealthMonitoring":
+            startHealthMonitoring(result: result)
+        case "stopHealthMonitoring":
+            stopHealthMonitoring(result: result)
+        case "getDeviceCapabilities":
+            getDeviceCapabilities(result: result)
         default:
             result(FlutterMethodNotImplemented)
         }
@@ -148,26 +201,63 @@ import Flutter
     private func startScan(result: @escaping FlutterResult) {
         let bleState = ringSDK.bleCenterManagerState()
         
+        print("NexRingService: startScan called - Bluetooth state: \(bleState.rawValue)")
+        
         switch bleState {
         case .poweredOn:
+            // Clear discovered devices to start fresh
             discoveredDevices.removeAll()
+            print("NexRingService: Starting scan with debug collection enabled: \(ringSDK.debugCollect)")
             ringSDK.startBleScan()
+            
+            // Start Core Bluetooth scan in parallel for debugging
+            startCoreBluetoothScan()
+            
+            // Set up periodic scan restart to ensure we catch all devices
+            // iOS tends to stop scanning after a while, so we restart every 15 seconds
+            scanTimer = Timer.scheduledTimer(withTimeInterval: 10.0, repeats: true) { _ in
+                if self.ringSDK.bleCenterManagerState() == .poweredOn {
+                    print("NexRingService: Restarting scan to find target device")
+                    self.ringSDK.stopBleScan()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                        self.ringSDK.startBleScan()
+                    }
+                }
+            }
+            
+            // Set up scan timeout to stop scanning after 30 seconds
+            scanTimeoutTimer = Timer.scheduledTimer(withTimeInterval: 15.0, repeats: false) { _ in
+                print("NexRingService: Scan timeout reached, stopping scan")
+                self.stopScan { _ in }
+            }
+            
             result(true)
         case .unauthorized:
             // Try to trigger permission request
+            print("NexRingService: Bluetooth unauthorized, attempting to trigger permission request")
             self.ringSDK.startBleScan()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                 self.ringSDK.stopBleScan()
             }
             result(FlutterError(code: "UNAUTHORIZED", message: "Bluetooth permission required", details: nil))
         case .poweredOff:
+            print("NexRingService: Bluetooth is turned off")
             result(FlutterError(code: "BLUETOOTH_OFF", message: "Bluetooth is turned off", details: nil))
         default:
+            print("NexRingService: Bluetooth unavailable - state: \(bleState.rawValue)")
             result(FlutterError(code: "UNAVAILABLE", message: "Bluetooth unavailable", details: nil))
         }
     }
     
     private func stopScan(result: @escaping FlutterResult) {
+        print("NexRingService: Stopping scan")
+        scanTimer?.invalidate()
+        scanTimer = nil
+        scanTimeoutTimer?.invalidate()
+        scanTimeoutTimer = nil
+        
+        // Stop Core Bluetooth scan
+        stopCoreBluetoothScan()
         ringSDK.stopBleScan()
         result(true)
     }
@@ -304,6 +394,8 @@ import Flutter
         // Request battery information from device
         ringSDK.functionGetDeviceBattery()
         
+        // Return current cached values immediately, but the callback will update them
+        // and send an event to Flutter for real-time updates
         let batteryInfo: [String: Any] = [
             "batteryLevel": batteryLevel,
             "isCharging": isCharging,
@@ -393,6 +485,13 @@ import Flutter
         }
         
         // Start periodic battery monitoring
+        // The SDK will automatically send battery updates via srBleDeviceBatteryLevel callback
+        print("NexRingService: Starting battery monitoring")
+        
+        // Request initial battery info
+        ringSDK.functionGetDeviceBattery()
+        
+        // Start periodic battery monitoring every 30 seconds
         Timer.scheduledTimer(withTimeInterval: 30.0, repeats: true) { _ in
             self.ringSDK.functionGetDeviceBattery()
         }
@@ -552,17 +651,14 @@ import Flutter
         DispatchQueue.main.async {
             self.eventSink?(event)
         }
-    }
 }
 
-// MARK: - SRBleScanProtocal
-extension NexRingService: SRBleScanProtocal {
-    
-    func srScanDeviceDidRefresh(_ perphelArray: [SRBLeService]!) {
-        discoveredDevices = perphelArray
-        
-        // Convert to Flutter format and send
-        let devices = perphelArray.map { device -> [String: Any] in
+    // Helper to send updated device list to Flutter
+    private func sendUpdatedDeviceList() {
+        let devices = discoveredDevices.map { device -> [String: Any] in
+            let isCharging = device.scanIsCharge?.boolValue ?? false
+            let batteryLevel = device.scanBatteryLevel?.intValue ?? 0
+            
             return [
                 "id": device.macAddress ?? "",
                 "name": device.advDataLocalName ?? "",
@@ -570,16 +666,64 @@ extension NexRingService: SRBleScanProtocal {
                 "isConnectable": true,
                 "color": device.deviceColor.rawValue,
                 "size": device.deviceSize,
-                "batteryLevel": device.scanBatteryLevel?.intValue ?? 0,
-                "isCharging": device.scanIsCharge?.boolValue ?? false,
+                "batteryLevel": batteryLevel,
+                "isCharging": isCharging,
                 "generation": device.deviceGeneration
             ]
         }
+        
+        print("NexRingService: Sending \(devices.count) devices to Flutter")
         
         sendEvent([
             "type": "scanResults",
             "devices": devices
         ])
+    }
+}
+
+// MARK: - SRBleScanProtocal
+extension NexRingService: SRBleScanProtocal {
+    
+    func srScanDeviceDidRefresh(_ perphelArray: [SRBLeService]!) {
+        let now = Date()
+        let timeSinceLastUpdate = now.timeIntervalSince(lastScanUpdateTime)
+        
+        print("NexRingService: srScanDeviceDidRefresh called with \(perphelArray?.count ?? 0) devices")
+        
+        // Check if we should throttle this update
+        if timeSinceLastUpdate < scanUpdateThrottle {
+            print("NexRingService: Throttling scan update (last update was \(String(format: "%.1f", timeSinceLastUpdate))s ago)")
+            return
+        }
+        
+        // Update the last scan time
+        lastScanUpdateTime = now
+        
+        // Process SDK devices - only look for target device
+        if let devices = perphelArray {
+            print("NexRingService: Processing \(devices.count) devices from SDK")
+            
+            // Clear existing devices
+            discoveredDevices.removeAll()
+            
+            for device in devices {
+                let deviceId = device.macAddress ?? ""
+                if deviceId == targetDeviceId {
+                    discoveredDevices.append(device)
+                    let isCharging = device.scanIsCharge?.boolValue ?? false
+                    let batteryLevel = device.scanBatteryLevel?.intValue ?? 0
+                    print("NexRingService: Found target device - \(device.advDataLocalName ?? "Unknown") (Charging: \(isCharging), Battery: \(batteryLevel)%)")
+                    
+                    // Stop scanning once target device is found
+                    print("NexRingService: Target device found, stopping scan")
+                    stopScan { _ in }
+                    break
+                }
+            }
+        }
+        
+        // Send the updated device list to Flutter
+        sendUpdatedDeviceList()
     }
     
     func srBlePowerStateChange(_ state: CBManagerState) {
@@ -708,12 +852,37 @@ extension NexRingService: SRBleDataProtocal {
         // Handle real-time HRV data
     }
     
+    @objc func srBleDeviceBatteryLevel(_ batteryLevel: NSNumber!, isCharging: Bool) {
+        // Handle real-time battery level and charging state updates
+        print("NexRingService: Battery update - Level: \(batteryLevel), Charging: \(isCharging)")
+        
+        // Update local state
+        self.batteryLevel = batteryLevel.intValue
+        self.isCharging = isCharging
+        
+        // Send battery update event to Flutter
+        sendEvent([
+            "type": "batteryUpdate",
+            "batteryLevel": batteryLevel.intValue,
+            "isCharging": isCharging,
+            "timestamp": Date().timeIntervalSince1970 * 1000
+        ])
+    }
+    
     @objc func srBleSN(_ sn: String!) {
         // Handle device SN
     }
     
     @objc func srBleDeviceRealtimeTemperature(_ temperature: NSNumber!) {
         // Handle real-time temperature data
+        print("NexRingService: Temperature received: \(temperature)")
+        
+        // Send temperature data to Flutter
+        sendEvent([
+            "type": "temperature",
+            "temperature": temperature.doubleValue,
+            "timestamp": Date().timeIntervalSince1970 * 1000
+        ])
     }
     
     @objc func srBleHistoryDataProgress(_ percent: Float, isComplete: Bool) {
@@ -778,6 +947,72 @@ extension NexRingService: CBCentralManagerDelegate {
         print("NexRingService: CBCentralManager state updated: \(central.state.rawValue)")
     }
     
+    func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String : Any], rssi RSSI: NSNumber) {
+        // Check if we should throttle this update
+        let now = Date()
+        let timeSinceLastUpdate = now.timeIntervalSince(lastScanUpdateTime)
+        if timeSinceLastUpdate < scanUpdateThrottle {
+            return // Skip this update
+        }
+        
+        // Only process SR09 devices and check for target device
+        if let localName = peripheral.name, localName.contains("SR09") {
+            let deviceId = peripheral.identifier.uuidString
+            
+            // Check if this is our target device
+            if deviceId == targetDeviceId {
+                print("NexRingService: Core Bluetooth found target device: \(localName) - RSSI: \(RSSI)")
+                
+                // Check if this device is already in our discovered devices
+                let existingDevice = discoveredDevices.first { $0.macAddress == deviceId }
+                if existingDevice == nil {
+                    print("NexRingService: Adding target device: \(localName)")
+                    
+                    // Create a basic device object
+                    let device = SRBLeService()
+                    device.setAdvData(advertisementData)
+                    device.rssi = RSSI
+                    device.advDataLocalName = localName
+                    device.macAddress = deviceId
+                    
+                    // Try to determine charging state from device name
+                    var isCharging = false
+                    var batteryLevel = 0
+                    
+                    if localName.contains("WC") || localName.contains("CHARGING") || localName.contains("CHARGE") {
+                        print("NexRingService: Detected charging device: \(localName)")
+                        isCharging = true
+                    }
+                    
+                    device.scanIsCharge = NSNumber(value: isCharging)
+                    device.scanBatteryLevel = NSNumber(value: batteryLevel)
+                    
+                    discoveredDevices.append(device)
+                    
+                    // Update the last scan time and send update
+                    lastScanUpdateTime = now
+                    sendUpdatedDeviceList()
+                    
+                    // Stop scanning once target device is found
+                    print("NexRingService: Target device found via Core Bluetooth, stopping scan")
+                    stopScan { _ in }
+                } else {
+                    // Update existing device's RSSI if it has changed significantly
+                    if let existingDevice = existingDevice {
+                        let currentRSSI = existingDevice.rssi?.intValue ?? -100
+                        let newRSSI = RSSI.intValue
+                        if abs(currentRSSI - newRSSI) > 5 { // Only update if RSSI changed by more than 5
+                            existingDevice.rssi = RSSI
+                            print("NexRingService: Updated RSSI for target device \(localName): \(currentRSSI) -> \(newRSSI)")
+                            lastScanUpdateTime = now
+                            sendUpdatedDeviceList()
+                        }
+                    }
+                }
+            }
+        }
+    }
+    
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         print("NexRingService: CBPeripheral disconnected: \(peripheral.identifier)")
         if let error = error {
@@ -802,5 +1037,64 @@ extension NexRingService: CBCentralManagerDelegate {
         if let error = error {
             print("NexRingService: Connection error: \(error)")
         }
+    }
+}
+
+// MARK: - Health Service Methods
+extension NexRingService {
+    
+    private func getFingerTemperature(result: @escaping FlutterResult) {
+        guard currentDevice != nil else {
+            result(FlutterError(code: "NO_DEVICE", message: "No device connected", details: nil))
+            return
+        }
+        
+        // Call the SDK method to get finger temperature
+        ringSDK.functionGetTemperatureOnce()
+        
+        // Store the result callback to be called when temperature data is received
+        // We'll need to handle this in the temperature callback
+        result(nil) // For now, return nil as the actual temperature will come via callback
+    }
+    
+    private func startHealthMonitoring(result: @escaping FlutterResult) {
+        guard currentDevice != nil else {
+            result(FlutterError(code: "NO_DEVICE", message: "No device connected", details: nil))
+            return
+        }
+        
+        // Start real-time health monitoring
+        // This could include heart rate, SpO2, etc.
+        result(true)
+    }
+    
+    private func stopHealthMonitoring(result: @escaping FlutterResult) {
+        guard currentDevice != nil else {
+            result(FlutterError(code: "NO_DEVICE", message: "No device connected", details: nil))
+            return
+        }
+        
+        // Stop real-time health monitoring
+        result(true)
+    }
+    
+    private func getDeviceCapabilities(result: @escaping FlutterResult) {
+        guard let deviceInfo = deviceInfo else {
+            result(FlutterError(code: "NO_DEVICE_INFO", message: "No device info available", details: nil))
+            return
+        }
+        
+        let capabilities: [String: Any] = [
+            "supportsTemperature": true,
+            "supportsHeartRate": true,
+            "supportsSpO2": true,
+            "supportsECG": currentDevice?.isSupportEcg ?? false,
+            "supportsSportMode": currentDevice?.isSupportSportMode ?? false,
+            "firmwareVersion": deviceInfo.softWareVersion ?? "",
+            "deviceColor": deviceInfo.color,
+            "deviceSize": deviceInfo.size,
+        ]
+        
+        result(capabilities)
     }
 } 

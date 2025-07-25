@@ -952,19 +952,19 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
   }
 
   Color _getBatteryColor(int batteryLevel, int? batteryState) {
-    // If 100% charged, show green regardless of charging state
+    // If charging, show green regardless of battery level (except when 100%)
+    if (batteryState == 1) {
+      return Colors.green;
+    }
+    // If 100% charged, show green
     if (batteryLevel == 100) {
       return Colors.green;
     }
-    // If less than 25%, show red regardless of charging state
+    // If less than 25%, show red
     else if (batteryLevel < 25) {
       return Colors.red;
     }
-    // If charging but not 100%, show white
-    else if (batteryState == 1) {
-      return Colors.white;
-    }
-    // If not charging and between 25-99%, show white
+    // If between 25-99% and not charging, show white
     else {
       return Colors.white;
     }

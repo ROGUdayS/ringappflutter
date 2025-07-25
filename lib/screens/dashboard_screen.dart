@@ -5,9 +5,11 @@ import 'dart:io';
 import '../providers/auth_provider.dart';
 import '../providers/bluetooth_provider.dart';
 import '../providers/ios_connection_provider.dart';
+
 import 'auth_screen.dart';
 import 'connect_modal.dart';
 import 'device_management_screen.dart';
+import 'temperature_test_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -546,15 +548,226 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _buildHealthTab() {
-    return const Center(
-      child: Text(
-        'Health Analytics',
-        style: TextStyle(
-          fontSize: 24,
-          fontWeight: FontWeight.bold,
-          color: Colors.black,
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Health Analytics',
+            style: TextStyle(
+              fontSize: 24,
+              fontWeight: FontWeight.bold,
+              color: Colors.white,
+            ),
+          ),
+          const SizedBox(height: 20),
+          _buildHealthActions(),
+          const SizedBox(height: 20),
+          _buildHealthOverview(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHealthActions() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Health Testing',
+          style: TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.bold,
+            color: Colors.white,
+          ),
+        ),
+        const SizedBox(height: 15),
+        Row(
+          children: [
+            Expanded(
+              child: _buildHealthActionCard(
+                'Temperature',
+                'Measure finger temperature',
+                Icons.thermostat,
+                () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) => const TemperatureTestScreen(),
+                    ),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _buildHealthActionCard(
+                'Heart Rate',
+                'Monitor heart rate',
+                Icons.favorite,
+                () {
+                  // TODO: Implement heart rate monitoring
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Heart rate monitoring coming soon!'),
+                      backgroundColor: Colors.blue,
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: _buildHealthActionCard(
+                'Blood Oxygen',
+                'Check SpO2 levels',
+                Icons.air,
+                () {
+                  // TODO: Implement blood oxygen monitoring
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Blood oxygen monitoring coming soon!'),
+                      backgroundColor: Colors.blue,
+                    ),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _buildHealthActionCard(
+                'Sleep Data',
+                'View sleep analytics',
+                Icons.bedtime,
+                () {
+                  // TODO: Implement sleep data viewing
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Sleep analytics coming soon!'),
+                      backgroundColor: Colors.blue,
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildHealthActionCard(
+    String title,
+    String subtitle,
+    IconData icon,
+    VoidCallback onTap,
+  ) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: const Color.fromARGB(255, 44, 44, 59),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: const Color(0xFF4ECDC4).withOpacity(0.3),
+            width: 1,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, color: const Color(0xFF4ECDC4), size: 32),
+            const SizedBox(height: 12),
+            Text(
+              title,
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+                color: Colors.white,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              subtitle,
+              style: TextStyle(fontSize: 12, color: Colors.grey[400]),
+            ),
+          ],
         ),
       ),
+    );
+  }
+
+  Widget _buildHealthOverview() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Today\'s Health Summary',
+          style: TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.bold,
+            color: Colors.white,
+          ),
+        ),
+        const SizedBox(height: 15),
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: const Color.fromARGB(255, 44, 44, 59),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Column(
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Last Temperature Reading',
+                    style: TextStyle(color: Colors.white70, fontSize: 14),
+                  ),
+                  Text(
+                    '--°C',
+                    style: TextStyle(color: Colors.grey[400], fontSize: 14),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Average Heart Rate',
+                    style: TextStyle(color: Colors.white70, fontSize: 14),
+                  ),
+                  Text(
+                    '-- bpm',
+                    style: TextStyle(color: Colors.grey[400], fontSize: 14),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Sleep Quality',
+                    style: TextStyle(color: Colors.white70, fontSize: 14),
+                  ),
+                  Text(
+                    '--',
+                    style: TextStyle(color: Colors.grey[400], fontSize: 14),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -816,19 +1029,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Color _getBatteryColor(int batteryLevel, int? batteryState) {
-    // If 100% charged, show green regardless of charging state
+    // If charging, show green regardless of battery level (except when 100%)
+    if (batteryState == 1) {
+      return Colors.green;
+    }
+    // If 100% charged, show green
     if (batteryLevel == 100) {
       return Colors.green;
     }
-    // If less than 25%, show red regardless of charging state
+    // If less than 25%, show red
     else if (batteryLevel < 25) {
       return Colors.red;
     }
-    // If charging but not 100%, show white
-    else if (batteryState == 1) {
-      return Colors.white;
-    }
-    // If not charging and between 25-99%, show white
+    // If between 25-99% and not charging, show white
     else {
       return Colors.white;
     }

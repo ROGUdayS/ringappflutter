@@ -145,6 +145,9 @@ class NexRingService {
           case 'bluetoothState':
             _handleBluetoothState(event);
             break;
+          case 'temperature':
+            _handleTemperatureUpdate(event);
+            break;
         }
       }
     });
@@ -230,6 +233,24 @@ class NexRingService {
       convertedMap[key.toString()] = value;
     });
     _deviceEventController.add(convertedMap);
+  }
+
+  void _handleTemperatureUpdate(Map<dynamic, dynamic> event) {
+    final temperature = event['temperature'] as double?;
+    final timestamp = event['timestamp'] as double?;
+
+    if (temperature != null) {
+      print('NexRingService: Received temperature update: ${temperature}°C');
+
+      // Send temperature event to device event stream
+      _deviceEventController.add({
+        'type': 'temperature',
+        'temperature': temperature,
+        'timestamp': timestamp != null
+            ? DateTime.fromMillisecondsSinceEpoch(timestamp.toInt())
+            : DateTime.now(),
+      });
+    }
   }
 
   /// Initialize NexRing service

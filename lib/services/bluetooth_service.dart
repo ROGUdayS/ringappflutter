@@ -544,12 +544,19 @@ class BluetoothService {
     }
   }
 
-  /// Get battery information (iOS only)
+  /// Get battery information
   Future<Map<String, dynamic>?> getBatteryInfo() async {
     try {
       if (Platform.isIOS) {
         final result = await _nexRingService.getBatteryInfo();
         return result;
+      } else if (Platform.isAndroid) {
+        final result = await _channel.invokeMethod('getBatteryInfo');
+        // Ensure proper type casting
+        if (result is Map) {
+          return Map<String, dynamic>.from(result);
+        }
+        return null;
       }
       return null;
     } catch (e) {
