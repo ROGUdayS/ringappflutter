@@ -3,6 +3,8 @@ import 'dart:io';
 import '../services/nexring_service.dart';
 import '../services/binding_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:provider/provider.dart';
+import 'health_provider.dart';
 
 class IOSConnectionProvider extends ChangeNotifier {
   final NexRingService _nexRingService = NexRingService();
@@ -33,6 +35,12 @@ class IOSConnectionProvider extends ChangeNotifier {
   DateTime? _permissionCacheTime;
   static const Duration _permissionCacheDuration = Duration(minutes: 5);
 
+  // Temperature event cache
+  Map<String, dynamic>? _lastTemperatureEvent;
+
+  // Charging state cache
+  bool? _lastChargingState;
+
   // Getters
   bool get isInitialized => _isInitialized;
   bool get isConnected => _isConnected;
@@ -53,6 +61,12 @@ class IOSConnectionProvider extends ChangeNotifier {
   bool get isDeviceBound => _isDeviceBound;
   String? get boundDeviceId => _boundDeviceId;
   String? get boundDeviceName => _boundDeviceName;
+
+  // Temperature event getter
+  Map<String, dynamic>? get lastTemperatureEvent => _lastTemperatureEvent;
+
+  // Charging state getter
+  bool? get lastChargingState => _lastChargingState;
 
   IOSConnectionProvider() {
     if (Platform.isIOS) {
@@ -200,6 +214,7 @@ class IOSConnectionProvider extends ChangeNotifier {
         print('IOSConnectionProvider: Device ready, getting device info');
         getDeviceInfo();
         getBatteryInfo();
+        startBatteryMonitoring();
       }
 
       // If disconnected, clear connection info and attempt reconnection if bound
@@ -220,10 +235,59 @@ class IOSConnectionProvider extends ChangeNotifier {
     });
 
     _nexRingService.scanResultsStream.listen((devices) {
-      print(
-        'IOSConnectionProvider: Received ${devices.length} devices from scan',
-      );
-      _discoveredDevices = devices;
+      // Only log if the number of devices has changed significantly
+      if (_discoveredDevices.length != devices.length) {
+        print(
+          'IOSConnectionProvider: Device count changed from ${_discoveredDevices.length} to ${devices.length}',
+        );
+      }
+
+      // Debug: Log each device to see charging state (only when devices change)
+      if (_discoveredDevices.length != devices.length) {
+        devices.forEach((device) {
+          print(
+            'IOSConnectionProvider: Device - Name: ${device.name}, ID: ${device.id}, Charging: ${device.isCharging}, Battery: ${device.batteryLevel}%',
+          );
+
+          // Check if this is our target device
+          if (device.id == 'EC:EA:05:14:C6:9B') {
+            print(
+              'IOSConnectionProvider: ✅ Target device found! Ready to connect.',
+            );
+          }
+        });
+      }
+
+      // Deduplicate devices by ID to prevent multiple entries
+      final Map<String, NexRingDevice> uniqueDevices = {};
+      for (final device in devices) {
+        if (device.id.isNotEmpty) {
+          uniqueDevices[device.id] = device;
+        }
+      }
+
+      final previousCount = _discoveredDevices.length;
+      _discoveredDevices = uniqueDevices.values.toList();
+
+      if (previousCount != _discoveredDevices.length) {
+        print(
+          'IOSConnectionProvider: Deduplicated to ${_discoveredDevices.length} unique devices',
+        );
+
+        // Check if target device is found
+        final targetDevice = _discoveredDevices.firstWhere(
+          (device) => device.id == 'EC:EA:05:14:C6:9B',
+          orElse: () =>
+              NexRingDevice(id: '', name: '', rssi: -100, isConnectable: false),
+        );
+
+        if (targetDevice.id.isNotEmpty) {
+          print(
+            'IOSConnectionProvider: 🎯 Target device EC:EA:05:14:C6:9B is ready for connection!',
+          );
+        }
+      }
+
       notifyListeners();
     });
 
@@ -233,12 +297,30 @@ class IOSConnectionProvider extends ChangeNotifier {
       if (event['type'] == 'batteryUpdate') {
         _batteryInfo = event;
         _connectedDeviceBattery = event['batteryLevel'] ?? 0;
+
+        // Update charging status
+        final isCharging = event['isCharging'] ?? false;
+        print(
+          'IOSConnectionProvider: Battery update - Level: ${event['batteryLevel']}, Charging: $isCharging',
+        );
+
+        // Store charging state for HealthProvider to access
+        _lastChargingState = isCharging;
       } else if (event['type'] == 'deviceInfo') {
         _deviceInfo = event;
         // Update device name from device info if available
         if (event['name'] != null && event['name'].toString().isNotEmpty) {
           _connectedDeviceName = event['name'];
         }
+      } else if (event['type'] == 'temperature') {
+        print(
+          'IOSConnectionProvider: Received temperature event: ${event['temperature']}°C',
+        );
+        // Store temperature data for HealthProvider to access
+        _lastTemperatureEvent = {
+          'temperature': event['temperature'] as double?,
+          'timestamp': event['timestamp'] as DateTime?,
+        };
       } else if (event['type'] == 'disconnected') {
         print('IOSConnectionProvider: Received disconnect event');
         _isConnected = false;
@@ -298,6 +380,21 @@ class IOSConnectionProvider extends ChangeNotifier {
       return info;
     }
     return null;
+  }
+
+  /// Start battery monitoring for real-time updates
+  Future<bool> startBatteryMonitoring() async {
+    if (Platform.isIOS && _isConnected) {
+      print('IOSConnectionProvider: Starting battery monitoring');
+      final success = await _nexRingService.startBatteryMonitoring();
+      if (success) {
+        print('IOSConnectionProvider: Battery monitoring started successfully');
+      } else {
+        print('IOSConnectionProvider: Failed to start battery monitoring');
+      }
+      return success;
+    }
+    return false;
   }
 
   /// Bind device
@@ -562,6 +659,16 @@ class IOSConnectionProvider extends ChangeNotifier {
   void clearDiscoveredDevices() {
     _discoveredDevices.clear();
     notifyListeners();
+  }
+
+  /// Clear the last temperature event after it's been processed
+  void clearLastTemperatureEvent() {
+    _lastTemperatureEvent = null;
+  }
+
+  /// Clear the last charging state after it's been processed
+  void clearLastChargingState() {
+    _lastChargingState = null;
   }
 
   /// Check for existing binding state

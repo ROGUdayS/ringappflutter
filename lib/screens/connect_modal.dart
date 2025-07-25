@@ -617,6 +617,7 @@ class _ConnectModalState extends State<ConnectModal>
                 itemCount: iosProvider.discoveredDevices.length,
                 itemBuilder: (context, index) {
                   final device = iosProvider.discoveredDevices[index];
+
                   return _buildIOSDeviceTile(device);
                 },
               ),

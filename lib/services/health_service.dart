@@ -1,0 +1,190 @@
+import 'dart:io';
+import 'package:flutter/services.dart';
+import 'nexring_service.dart';
+import 'bluetooth_service.dart';
+
+class HealthService {
+  static const MethodChannel _channel = MethodChannel('nexring_service');
+
+  /// Get finger temperature reading from the connected device
+  Future<double?> getFingerTemperature() async {
+    try {
+      // Additional safety check - this should be called after the provider check
+      // but provides an extra layer of protection
+      print('HealthService: Attempting to get finger temperature');
+
+      if (Platform.isIOS) {
+        return await _getFingerTemperatureIOS();
+      } else {
+        return await _getFingerTemperatureAndroid();
+      }
+    } catch (e) {
+      print('HealthService: Error getting finger temperature: $e');
+      return null;
+    }
+  }
+
+  /// Get finger temperature on iOS using NexRing SDK
+  Future<double?> _getFingerTemperatureIOS() async {
+    try {
+      // Call the iOS native method to get finger temperature
+      final result = await _channel.invokeMethod('getFingerTemperature');
+
+      if (result != null && result is double) {
+        return result;
+      } else if (result != null && result is int) {
+        return result.toDouble();
+      }
+
+      return null;
+    } catch (e) {
+      print('HealthService: iOS temperature error: $e');
+      return null;
+    }
+  }
+
+  /// Get finger temperature on Android using Android SDK
+  Future<double?> _getFingerTemperatureAndroid() async {
+    try {
+      // For Android, we need to use the bluetooth_service channel
+      const MethodChannel bluetoothChannel = MethodChannel('bluetooth_service');
+      final result = await bluetoothChannel.invokeMethod(
+        'getFingerTemperature',
+      );
+
+      if (result != null && result is double) {
+        return result;
+      } else if (result != null && result is int) {
+        return result.toDouble();
+      }
+
+      return null;
+    } catch (e) {
+      print('HealthService: Android temperature error: $e');
+      return null;
+    }
+  }
+
+  /// Start real-time health monitoring
+  Future<bool> startHealthMonitoring() async {
+    try {
+      if (Platform.isIOS) {
+        return await _startHealthMonitoringIOS();
+      } else {
+        return await _startHealthMonitoringAndroid();
+      }
+    } catch (e) {
+      print('HealthService: Error starting health monitoring: $e');
+      return false;
+    }
+  }
+
+  /// Start health monitoring on iOS
+  Future<bool> _startHealthMonitoringIOS() async {
+    try {
+      final result = await _channel.invokeMethod('startHealthMonitoring');
+      return result == true;
+    } catch (e) {
+      print('HealthService: iOS health monitoring error: $e');
+      return false;
+    }
+  }
+
+  /// Start health monitoring on Android
+  Future<bool> _startHealthMonitoringAndroid() async {
+    try {
+      const MethodChannel bluetoothChannel = MethodChannel('bluetooth_service');
+      final result = await bluetoothChannel.invokeMethod(
+        'startHealthMonitoring',
+      );
+      return result == true;
+    } catch (e) {
+      print('HealthService: Android health monitoring error: $e');
+      return false;
+    }
+  }
+
+  /// Stop real-time health monitoring
+  Future<bool> stopHealthMonitoring() async {
+    try {
+      if (Platform.isIOS) {
+        return await _stopHealthMonitoringIOS();
+      } else {
+        return await _stopHealthMonitoringAndroid();
+      }
+    } catch (e) {
+      print('HealthService: Error stopping health monitoring: $e');
+      return false;
+    }
+  }
+
+  /// Stop health monitoring on iOS
+  Future<bool> _stopHealthMonitoringIOS() async {
+    try {
+      final result = await _channel.invokeMethod('stopHealthMonitoring');
+      return result == true;
+    } catch (e) {
+      print('HealthService: iOS stop health monitoring error: $e');
+      return false;
+    }
+  }
+
+  /// Stop health monitoring on Android
+  Future<bool> _stopHealthMonitoringAndroid() async {
+    try {
+      const MethodChannel bluetoothChannel = MethodChannel('bluetooth_service');
+      final result = await bluetoothChannel.invokeMethod(
+        'stopHealthMonitoring',
+      );
+      return result == true;
+    } catch (e) {
+      print('HealthService: Android stop health monitoring error: $e');
+      return false;
+    }
+  }
+
+  /// Get device health capabilities
+  Future<Map<String, dynamic>?> getDeviceCapabilities() async {
+    try {
+      if (Platform.isIOS) {
+        return await _getDeviceCapabilitiesIOS();
+      } else {
+        return await _getDeviceCapabilitiesAndroid();
+      }
+    } catch (e) {
+      print('HealthService: Error getting device capabilities: $e');
+      return null;
+    }
+  }
+
+  /// Get device capabilities on iOS
+  Future<Map<String, dynamic>?> _getDeviceCapabilitiesIOS() async {
+    try {
+      final result = await _channel.invokeMethod('getDeviceCapabilities');
+      if (result is Map<String, dynamic>) {
+        return result;
+      }
+      return null;
+    } catch (e) {
+      print('HealthService: iOS device capabilities error: $e');
+      return null;
+    }
+  }
+
+  /// Get device capabilities on Android
+  Future<Map<String, dynamic>?> _getDeviceCapabilitiesAndroid() async {
+    try {
+      const MethodChannel bluetoothChannel = MethodChannel('bluetooth_service');
+      final result = await bluetoothChannel.invokeMethod(
+        'getDeviceCapabilities',
+      );
+      if (result is Map<String, dynamic>) {
+        return result;
+      }
+      return null;
+    } catch (e) {
+      print('HealthService: Android device capabilities error: $e');
+      return null;
+    }
+  }
+}

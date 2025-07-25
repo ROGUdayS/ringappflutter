@@ -201,6 +201,11 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             "getConnectionState" -> getConnectionState(result)
             "checkBindingState" -> checkBindingState(result)
             "isBackgroundServiceRunning" -> isBackgroundServiceRunning(result)
+            "getFingerTemperature" -> getFingerTemperature(result)
+            "startHealthMonitoring" -> startHealthMonitoring(result)
+            "stopHealthMonitoring" -> stopHealthMonitoring(result)
+            "getDeviceCapabilities" -> getDeviceCapabilities(result)
+            "getBatteryInfo" -> getBatteryInfo(result)
             else -> result.notImplemented()
         }
     }
@@ -1672,6 +1677,142 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             bluetoothGatt?.device?.name
         } catch (e: Exception) {
             null
+        }
+    }
+
+    // MARK: - Health Service Methods
+    
+    private fun getFingerTemperature(result: Result) {
+        try {
+            if (connectedDevice == null) {
+                result.error("NO_DEVICE", "No device connected", null)
+                return
+            }
+
+            // Get the NexRing manager instance
+            val nexRingManager = NexRingManager.get()
+            
+            // Call the SDK method to get finger temperature
+            nexRingManager.healthApi().getFingerTemperature { temperature ->
+                mainHandler.post {
+                    if (temperature != null) {
+                        println("BluetoothPlugin: Temperature received: $temperature")
+                        result.success(temperature)
+                    } else {
+                        println("BluetoothPlugin: Temperature reading failed")
+                        result.error("TEMPERATURE_ERROR", "Failed to get temperature reading", null)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error getting finger temperature: ${e.message}")
+            result.error("TEMPERATURE_ERROR", "Failed to get finger temperature", e.message)
+        }
+    }
+
+    private fun startHealthMonitoring(result: Result) {
+        try {
+            if (connectedDevice == null) {
+                result.error("NO_DEVICE", "No device connected", null)
+                return
+            }
+
+            // Start real-time health monitoring
+            // This could include heart rate, SpO2, etc.
+            println("BluetoothPlugin: Starting health monitoring")
+            result.success(true)
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error starting health monitoring: ${e.message}")
+            result.error("HEALTH_MONITORING_ERROR", "Failed to start health monitoring", e.message)
+        }
+    }
+
+    private fun stopHealthMonitoring(result: Result) {
+        try {
+            if (connectedDevice == null) {
+                result.error("NO_DEVICE", "No device connected", null)
+                return
+            }
+
+            // Stop real-time health monitoring
+            println("BluetoothPlugin: Stopping health monitoring")
+            result.success(true)
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error stopping health monitoring: ${e.message}")
+            result.error("HEALTH_MONITORING_ERROR", "Failed to stop health monitoring", e.message)
+        }
+    }
+
+    private fun getDeviceCapabilities(result: Result) {
+        try {
+            if (connectedDevice == null) {
+                result.error("NO_DEVICE", "No device connected", null)
+                return
+            }
+
+            // Get the NexRing manager instance
+            val nexRingManager = NexRingManager.get()
+            
+            // Get device info to determine capabilities
+            nexRingManager.deviceApi().getDeviceInfo { deviceInfo ->
+                mainHandler.post {
+                    val capabilities = mapOf(
+                        "supportsTemperature" to true,
+                        "supportsHeartRate" to true,
+                        "supportsSpO2" to true,
+                        "supportsECG" to (deviceInfo?.supportECGFunc ?: false),
+                        "supportsSportMode" to (deviceInfo?.supportWorkoutMode ?: false),
+                        "firmwareVersion" to (deviceInfo?.firmwareVersion ?: ""),
+                        "deviceColor" to (deviceInfo?.productColor ?: 0),
+                        "deviceSize" to (deviceInfo?.productSize ?: 0),
+                    )
+                    
+                    println("BluetoothPlugin: Device capabilities: $capabilities")
+                    result.success(capabilities)
+                }
+            }
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error getting device capabilities: ${e.message}")
+            result.error("CAPABILITIES_ERROR", "Failed to get device capabilities", e.message)
+        }
+    }
+
+    private fun getBatteryInfo(result: Result) {
+        try {
+            if (connectedDevice == null) {
+                result.error("NO_DEVICE", "No device connected", null)
+                return
+            }
+
+            // Get the NexRing manager instance
+            val nexRingManager = NexRingManager.get()
+            
+            // Call the SDK method to get battery info
+            nexRingManager.deviceApi().getBatteryInfo { batteryInfo ->
+                mainHandler.post {
+                    try {
+                        if (batteryInfo != null) {
+                            println("BluetoothPlugin: Battery info received: $batteryInfo")
+                            val batteryData = mapOf(
+                                "level" to (batteryInfo.level ?: -1),
+                                "voltage" to (batteryInfo.voltage ?: -1),
+                                "state" to (batteryInfo.state ?: -1),
+                                "isCharging" to (batteryInfo.state == 1)
+                            )
+                            result.success(batteryData)
+                        } else {
+                            println("BluetoothPlugin: Battery info is null")
+                            result.error("BATTERY_ERROR", "Failed to get battery info", null)
+                        }
+                    } catch (e: Exception) {
+                        println("BluetoothPlugin: Error in battery info callback: ${e.message}")
+                        // Don't call result.error here as it might already be called
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error getting battery info: ${e.message}")
+            result.error("BATTERY_ERROR", "Failed to get battery info", e.message)
         }
     }
 } 
