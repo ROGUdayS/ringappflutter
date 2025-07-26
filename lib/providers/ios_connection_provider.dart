@@ -301,20 +301,7 @@ class IOSConnectionProvider extends ChangeNotifier {
       _lastEvent = '${event['type']}: ${event.toString()}';
 
       if (event['type'] == 'batteryUpdate') {
-        _batteryInfo = event;
-        _connectedDeviceBattery = event['batteryLevel'] ?? 0;
-
-        // Update charging status
-        final isCharging = event['isCharging'] ?? false;
-        print(
-          'IOSConnectionProvider: Battery update - Level: ${event['batteryLevel']}, Charging: $isCharging',
-        );
-
-        // Store charging state for HealthProvider to access
-        _lastChargingState = isCharging;
-
-        // Notify listeners about battery/charging status change
-        notifyListeners();
+        _handleBatteryUpdate(event);
       } else if (event['type'] == 'deviceInfo') {
         _deviceInfo = event;
         // Update device name from device info if available
@@ -706,6 +693,34 @@ class IOSConnectionProvider extends ChangeNotifier {
   /// Clear the last charging state after it's been processed
   void clearLastChargingState() {
     _lastChargingState = null;
+  }
+
+  /// Handle battery update events from native iOS platform
+  void _handleBatteryUpdate(Map<String, dynamic> event) {
+    final batteryLevel = event['batteryLevel'] as int?;
+    final isCharging = event['isCharging'] as bool?;
+
+    print(
+      'IOSConnectionProvider: Received battery update - Level: $batteryLevel, Charging: $isCharging',
+    );
+
+    // Update battery level
+    if (batteryLevel != null && batteryLevel >= 0) {
+      _connectedDeviceBattery = batteryLevel;
+    }
+
+    // Update charging status
+    if (isCharging != null) {
+      _lastChargingState = isCharging;
+      print(
+        'IOSConnectionProvider: Charging state updated to ${isCharging ? "charging" : "discharging"}',
+      );
+    }
+
+    // Store battery info for access
+    _batteryInfo = event;
+
+    notifyListeners();
   }
 
   /// Check for existing binding state

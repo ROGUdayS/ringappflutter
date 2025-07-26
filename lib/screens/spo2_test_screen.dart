@@ -367,132 +367,36 @@ class _SpO2TestScreenState extends State<SpO2TestScreen> {
         Container(
           height: 120,
           decoration: BoxDecoration(
-            color: const Color(0xFF0F3460),
-            borderRadius: BorderRadius.circular(12),
+            color: const Color(0xFF2C2C3E),
+            borderRadius: BorderRadius.circular(8),
           ),
-          child: const Center(
+          child: Center(
             child: Text(
-              'Chart visualization coming soon',
-              style: TextStyle(color: Colors.white70, fontSize: 14),
+              'No readings today',
+              style: const TextStyle(color: Colors.white70, fontSize: 14),
             ),
           ),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: const [
+            Text('6AM', style: TextStyle(color: Colors.white70, fontSize: 12)),
+            Text('12PM', style: TextStyle(color: Colors.white70, fontSize: 12)),
+            Text('6PM', style: TextStyle(color: Colors.white70, fontSize: 12)),
+            Text('Now', style: TextStyle(color: Colors.white70, fontSize: 12)),
+          ],
         ),
       ],
     );
   }
 
   Widget _buildRecentHistory(HealthProvider healthProvider) {
-    if (healthProvider.spo2History.isEmpty) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'Recent History',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.bold,
-              color: Colors.white,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: const Color(0xFF0F3460),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: const Center(
-              child: Text(
-                'No recent SpO2 readings',
-                style: TextStyle(color: Colors.white70, fontSize: 14),
-              ),
-            ),
-          ),
-        ],
-      );
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            const Text(
-              'Recent History',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-                color: Colors.white,
-              ),
-            ),
-            TextButton(
-              onPressed: () => healthProvider.clearSpO2History(),
-              child: const Text(
-                'Clear All',
-                style: TextStyle(color: Color(0xFF4ECDC4)),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Container(
-          decoration: BoxDecoration(
-            color: const Color(0xFF0F3460),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: ListView.separated(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: healthProvider.spo2History.length > 5
-                ? 5
-                : healthProvider.spo2History.length,
-            separatorBuilder: (context, index) =>
-                const Divider(color: Color(0xFF1A1A2E), height: 1),
-            itemBuilder: (context, index) {
-              final reading = healthProvider.spo2History[index];
-              return ListTile(
-                leading: Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    color: _getSpO2StatusColor(reading.spo2),
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                title: Text(
-                  '${reading.spo2}%',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                subtitle: Text(
-                  _formatTimestamp(reading.timestamp),
-                  style: const TextStyle(color: Colors.white70, fontSize: 12),
-                ),
-                trailing: Text(
-                  _getSpO2Status(reading.spo2),
-                  style: TextStyle(
-                    color: _getSpO2StatusColor(reading.spo2),
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildHealthInsight() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Text(
-          'Health Insight',
+          'Recent History',
           style: TextStyle(
             fontSize: 18,
             fontWeight: FontWeight.bold,
@@ -500,56 +404,109 @@ class _SpO2TestScreenState extends State<SpO2TestScreen> {
           ),
         ),
         const SizedBox(height: 12),
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: const Color(0xFF0F3460),
-            borderRadius: BorderRadius.circular(12),
+        if (healthProvider.spo2History.isEmpty) ...[
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: const Color(0xFF2C2C3E),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: const Center(
+              child: Text(
+                'No SpO2 history available',
+                style: TextStyle(color: Colors.white70, fontSize: 14),
+              ),
+            ),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF4ECDC4).withOpacity(0.2),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: const Icon(
-                      Icons.air,
-                      color: Color(0xFF4ECDC4),
-                      size: 20,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  const Expanded(
-                    child: Text(
-                      'About Blood Oxygen',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
+        ] else ...[
+          Container(
+            decoration: BoxDecoration(
+              color: const Color(0xFF2C2C3E),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Column(
+              children: healthProvider.spo2History.take(3).map((reading) {
+                return Column(
+                  children: [
+                    ListTile(
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 8,
+                      ),
+                      leading: Text(
+                        '${reading.spo2}%',
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
+                        ),
+                      ),
+                      title: Text(
+                        _formatTimestamp(reading.timestamp),
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 14,
+                        ),
+                      ),
+                      trailing: Icon(
+                        _getSpO2StatusColor(reading.spo2) == Colors.green
+                            ? Icons.trending_up
+                            : Icons.trending_down,
+                        color: _getSpO2StatusColor(reading.spo2),
+                        size: 20,
                       ),
                     ),
-                  ),
-                ],
+                    if (reading != healthProvider.spo2History.take(3).last)
+                      Divider(color: Colors.white.withOpacity(0.1), height: 1),
+                  ],
+                );
+              }).toList(),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildHealthInsight() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFF2C2C3E),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFF4ECDC4).withOpacity(0.3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 4,
+                height: 16,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF4ECDC4),
+                  borderRadius: BorderRadius.circular(2),
+                ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(width: 8),
               const Text(
-                'Blood oxygen saturation (SpO2) measures the percentage of oxygen-carrying red blood cells in your blood. Normal levels are typically 95-100%.',
-                style: TextStyle(color: Colors.white70, fontSize: 14),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                '• Normal: 95-100%\n• Low: 90-94%\n• Very Low: Below 90%',
-                style: TextStyle(color: Colors.white70, fontSize: 14),
+                'Health Insight',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                ),
               ),
             ],
           ),
-        ),
-      ],
+          const SizedBox(height: 8),
+          const Text(
+            'Blood oxygen saturation (SpO2) measures the percentage of oxygen-carrying red blood cells in your blood. Normal levels are typically 95-100%.',
+            style: TextStyle(color: Colors.white70, fontSize: 14),
+          ),
+        ],
+      ),
     );
   }
 
