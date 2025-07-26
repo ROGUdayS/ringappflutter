@@ -127,6 +127,8 @@ import ObjectiveC
             getDeviceInfo(result: result)
         case "getBatteryInfo":
             getBatteryInfo(result: result)
+        case "requestBatteryStatus":
+            requestBatteryStatus(result: result)
         case "bindDevice":
             bindDevice(result: result)
         case "unbindDevice":
@@ -397,6 +399,26 @@ import ObjectiveC
         ringSDK.functionGetDeviceBattery()
         
         // Return current cached values immediately, but the callback will update them
+        let batteryInfo: [String: Any] = [
+            "batteryLevel": self.batteryLevel,
+            "isCharging": self.isCharging,
+            "timestamp": Date().timeIntervalSince1970 * 1000
+        ]
+        result(batteryInfo)
+    }
+    
+    private func requestBatteryStatus(result: @escaping FlutterResult) {
+        guard currentDevice != nil else {
+            result(FlutterError(code: "NO_DEVICE", message: "No device connected", details: nil))
+            return
+        }
+        
+        print("NexRingService: Manually requesting battery status from device")
+        
+        // Request fresh battery information from device
+        ringSDK.functionGetDeviceBattery()
+        
+        // Return current cached values immediately, but the callback will update them
         // and send an event to Flutter for real-time updates
         let batteryInfo: [String: Any] = [
             "batteryLevel": batteryLevel,
@@ -490,11 +512,11 @@ import ObjectiveC
         // The SDK will automatically send battery updates via srBleDeviceBatteryLevel callback
         print("NexRingService: Starting battery monitoring")
         
-        // Request initial battery info
+        // Request initial battery info immediately
         ringSDK.functionGetDeviceBattery()
         
-        // Start periodic battery monitoring every 30 seconds
-        Timer.scheduledTimer(withTimeInterval: 30.0, repeats: true) { _ in
+        // Start periodic battery monitoring every 5 seconds for faster response
+        Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { _ in
             self.ringSDK.functionGetDeviceBattery()
         }
         
@@ -784,6 +806,9 @@ extension NexRingService: SRBleDataProtocal {
         // Automatically request device info when device is ready
         ringSDK.functionGetDeviceInfo()
         
+        // Immediately request battery status for real-time charging state
+        ringSDK.functionGetDeviceBattery()
+        
         sendEvent([
             "type": "connectionState",
             "state": "ready",
@@ -791,17 +816,7 @@ extension NexRingService: SRBleDataProtocal {
         ])
     }
     
-    @objc func srBleDeviceBatteryLevel(_ batteryLevel: UInt, isCharging: Bool) {
-        self.batteryLevel = Int(batteryLevel)
-        self.isCharging = isCharging
-        
-        sendEvent([
-            "type": "batteryUpdate",
-            "batteryLevel": self.batteryLevel,
-            "isCharging": self.isCharging,
-            "deviceId": currentDevice?.macAddress ?? ""
-        ])
-    }
+
     
     @objc func srBleDeviceInfo(_ devInfo: SRDeviceInfo!) {
         deviceInfo = devInfo
@@ -873,18 +888,27 @@ extension NexRingService: SRBleDataProtocal {
         // Handle real-time HRV data
     }
     
-    @objc func srBleDeviceBatteryLevel(_ batteryLevel: NSNumber!, isCharging: Bool) {
-        // Handle real-time battery level and charging state updates
-        print("NexRingService: Battery update - Level: \(batteryLevel), Charging: \(isCharging)")
+    @objc func srBleDeviceBatteryLevel(_ batteryLevel: UInt, isCharging: Bool) {
+        // Handle real-time battery level and charging state updates from device
+        let oldChargingState = self.isCharging
+        let oldBatteryLevel = self.batteryLevel
         
-        // Update local state
-        self.batteryLevel = batteryLevel.intValue
+        // Update local state immediately
+        self.batteryLevel = Int(batteryLevel)
         self.isCharging = isCharging
         
-        // Send battery update event to Flutter
+        // Log state changes for debugging
+        if oldChargingState != isCharging {
+            print("NexRingService: 🔋 Charging state changed: \(oldChargingState) -> \(isCharging)")
+        }
+        if oldBatteryLevel != Int(batteryLevel) {
+            print("NexRingService: 🔋 Battery level changed: \(oldBatteryLevel)% -> \(Int(batteryLevel))%")
+        }
+        
+        // Send battery update event to Flutter immediately
         sendEvent([
             "type": "batteryUpdate",
-            "batteryLevel": batteryLevel.intValue,
+            "batteryLevel": Int(batteryLevel),
             "isCharging": isCharging,
             "timestamp": Date().timeIntervalSince1970 * 1000
         ])

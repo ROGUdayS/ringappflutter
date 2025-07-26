@@ -414,6 +414,21 @@ class IOSConnectionProvider extends ChangeNotifier {
     return false;
   }
 
+  /// Manually request battery status from device
+  Future<bool> requestBatteryStatus() async {
+    if (Platform.isIOS && _isConnected) {
+      print('IOSConnectionProvider: Manually requesting battery status');
+      try {
+        await _nexRingService.requestBatteryStatus();
+        return true;
+      } catch (e) {
+        print('IOSConnectionProvider: Error requesting battery status: $e');
+        return false;
+      }
+    }
+    return false;
+  }
+
   /// Bind device
   Future<bool> bindDevice() async {
     if (Platform.isIOS && _isConnected) {

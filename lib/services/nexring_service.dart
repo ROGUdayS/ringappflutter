@@ -519,6 +519,20 @@ class NexRingService {
     }
   }
 
+  /// Manually request battery status from device
+  Future<bool> requestBatteryStatus() async {
+    try {
+      if (Platform.isIOS) {
+        final result = await _channel.invokeMethod('requestBatteryStatus');
+        return result ?? false;
+      }
+      return false;
+    } catch (e) {
+      print('Error requesting battery status: $e');
+      return false;
+    }
+  }
+
   /// Stop battery monitoring
   Future<bool> stopBatteryMonitoring() async {
     try {

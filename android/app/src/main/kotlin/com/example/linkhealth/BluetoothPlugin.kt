@@ -207,6 +207,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             "stopHealthMonitoring" -> stopHealthMonitoring(result)
             "getDeviceCapabilities" -> getDeviceCapabilities(result)
             "getBatteryInfo" -> getBatteryInfo(result)
+            "requestBatteryStatus" -> requestBatteryStatus(result)
             else -> result.notImplemented()
         }
     }
@@ -741,6 +742,30 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                                     // Only send connected state after successful SDK setup
                                     println("BluetoothPlugin: SDK setup complete, sending connected state")
                                     sendConnectionState("connected")
+                                    
+                                    // Immediately request battery status for real-time charging state
+                                    try {
+                                        deviceApi.getBatteryInfo { batteryInfo ->
+                                            if (batteryInfo != null) {
+                                                println("BluetoothPlugin: Initial battery check - Level: ${batteryInfo.level}, State: ${batteryInfo.state}")
+                                                
+                                                // Send battery update to Flutter immediately
+                                                val batteryData = mapOf(
+                                                    "type" to "batteryUpdate",
+                                                    "deviceId" to connectedDevice,
+                                                    "batteryLevel" to (batteryInfo.level ?: -1),
+                                                    "batteryState" to (batteryInfo.state ?: -1),
+                                                    "voltage" to (batteryInfo.voltage ?: -1)
+                                                )
+                                                
+                                                mainHandler.post {
+                                                    connectionEventSink?.success(batteryData)
+                                                }
+                                            }
+                                        }
+                                    } catch (e: Exception) {
+                                        println("BluetoothPlugin: Error in initial battery check: ${e.message}")
+                                    }
                                     
                                     // Check if device is already bound
                                     val boundDeviceId = getBoundDeviceIdFromPreferences()
@@ -1509,6 +1534,44 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
         }
     }
 
+    private fun requestBatteryStatus(result: Result) {
+        println("BluetoothPlugin: Manual battery status request")
+        try {
+            if (connectedDevice == null) {
+                println("BluetoothPlugin: No connected device for battery status request")
+                result.success(false)
+                return
+            }
+            
+            val deviceApi = ensureSDKRegistration()
+            if (deviceApi != null) {
+                deviceApi.getBatteryInfo { batteryInfo ->
+                    if (batteryInfo != null) {
+                        println("BluetoothPlugin: Manual battery status - Level: ${batteryInfo.level}, State: ${batteryInfo.state}")
+                        
+                        // Send battery update to Flutter immediately
+                        val batteryData = mapOf(
+                            "type" to "batteryUpdate",
+                            "deviceId" to connectedDevice,
+                            "batteryLevel" to (batteryInfo.level ?: -1),
+                            "batteryState" to (batteryInfo.state ?: -1),
+                            "voltage" to (batteryInfo.voltage ?: -1)
+                        )
+                        
+                        mainHandler.post {
+                            connectionEventSink?.success(batteryData)
+                        }
+                    }
+                }
+            }
+            
+            result.success(true)
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error requesting battery status: ${e.message}")
+            result.error("BATTERY_REQUEST_ERROR", "Failed to request battery status", e.message)
+        }
+    }
+
     private fun startBatteryMonitoring(result: Result) {
         println("BluetoothPlugin: Starting battery monitoring")
         try {
@@ -1556,9 +1619,9 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                             println("BluetoothPlugin: Error in battery monitoring: ${e.message}")
                         }
                         
-                        // Schedule next check (every 30 seconds)
+                        // Schedule next check (every 5 seconds for faster response)
                         if (isMonitoringBattery) {
-                            batteryMonitorHandler?.postDelayed(this, 30000)
+                            batteryMonitorHandler?.postDelayed(this, 5000)
                         }
                     }
                 }

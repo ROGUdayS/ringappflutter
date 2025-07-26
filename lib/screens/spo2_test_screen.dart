@@ -90,9 +90,9 @@ class _SpO2TestScreenState extends State<SpO2TestScreen> {
           listen: false,
         );
 
-        // Get fresh battery info
+        // Manually request fresh battery status from device
         bluetoothProvider
-            .getBatteryInfo()
+            .requestBatteryStatus()
             .then((_) {
               // Update health provider with new charging status
               final isCharging = bluetoothProvider.deviceBatteryState == 1;
@@ -131,6 +131,12 @@ class _SpO2TestScreenState extends State<SpO2TestScreen> {
 
         // Update connection status
         healthProvider.setConnectionStatus(iosProvider.isConnected);
+
+        // Request fresh battery status every 2 seconds for faster charging state updates
+        if (timer.tick % 4 == 0) {
+          // Every 2 seconds (500ms * 4)
+          iosProvider.requestBatteryStatus();
+        }
       }
     });
   }

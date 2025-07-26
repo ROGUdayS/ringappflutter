@@ -112,6 +112,28 @@ class BluetoothProvider extends ChangeNotifier {
           );
           // Automatically attempt reconnection when ready
           _attemptReconnectInBackground();
+        } else if (eventType == 'batteryUpdate') {
+          // Handle battery updates from native Android
+          final batteryLevel = event['batteryLevel'] as int?;
+          final batteryState = event['batteryState'] as int?;
+          final deviceId = event['deviceId'] as String?;
+
+          print(
+            'BluetoothProvider: Received battery update - Level: $batteryLevel, State: $batteryState, Device: $deviceId',
+          );
+
+          if (batteryLevel != null && batteryState != null) {
+            _connectedDeviceBattery = batteryLevel;
+            _deviceBatteryState = batteryState;
+
+            // Update connection status if this is our connected device
+            if (deviceId == _connectedDeviceId) {
+              print(
+                'BluetoothProvider: Updated battery info for connected device - Battery: ${batteryLevel}%, State: $batteryState',
+              );
+              notifyListeners();
+            }
+          }
         }
       }
     });
@@ -432,6 +454,16 @@ class BluetoothProvider extends ChangeNotifier {
                   );
                 }
 
+                // Start battery monitoring for real-time updates
+                try {
+                  await _bluetoothService.startBatteryMonitoring();
+                  print('BluetoothProvider: Battery monitoring started');
+                } catch (e) {
+                  print(
+                    'BluetoothProvider: Failed to start battery monitoring: $e',
+                  );
+                }
+
                 notifyListeners();
               } else {
                 print(
@@ -479,6 +511,18 @@ class BluetoothProvider extends ChangeNotifier {
 
               // Start background service
               await startBackgroundService();
+
+              // Start battery monitoring for real-time updates
+              try {
+                await _bluetoothService.startBatteryMonitoring();
+                print(
+                  'BluetoothProvider: Battery monitoring started (fallback)',
+                );
+              } catch (e) {
+                print(
+                  'BluetoothProvider: Failed to start battery monitoring (fallback): $e',
+                );
+              }
 
               notifyListeners();
             } else {
@@ -755,6 +799,14 @@ class BluetoothProvider extends ChangeNotifier {
         print('BluetoothProvider: Background service started');
       } catch (e) {
         print('BluetoothProvider: Failed to start background service: $e');
+      }
+
+      // Start battery monitoring for real-time updates
+      try {
+        await _bluetoothService.startBatteryMonitoring();
+        print('BluetoothProvider: Battery monitoring started');
+      } catch (e) {
+        print('BluetoothProvider: Failed to start battery monitoring: $e');
       }
 
       notifyListeners();
@@ -1074,6 +1126,23 @@ class BluetoothProvider extends ChangeNotifier {
       return;
     }
     await _bluetoothService.startFirmwareUpgrade(filePath);
+  }
+
+  /// Manually request battery status from device
+  Future<void> requestBatteryStatus() async {
+    if (!_isInitialized || !isConnected) {
+      print(
+        'BluetoothProvider: Cannot request battery status - not initialized or not connected',
+      );
+      return;
+    }
+
+    print('BluetoothProvider: Manually requesting battery status...');
+    try {
+      await _bluetoothService.requestBatteryStatus();
+    } catch (e) {
+      print('BluetoothProvider: Error requesting battery status: $e');
+    }
   }
 
   /// Refresh device information
