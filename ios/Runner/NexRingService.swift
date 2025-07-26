@@ -159,6 +159,8 @@ import ObjectiveC
             forgetDevice(result: result)
         case "getFingerTemperature":
             getFingerTemperature(result: result)
+        case "measureSpO2":
+            measureSpO2(result: result)
         case "startHealthMonitoring":
             startHealthMonitoring(result: result)
         case "stopHealthMonitoring":
@@ -343,8 +345,8 @@ import ObjectiveC
             "isSupportSportMode": device.isSupportSportMode,
             "isSupportEcg": device.isSupportEcg,
             "chargeType": device.chargeType?.intValue ?? -1,
-            "isCharging": device.scanIsCharge?.boolValue ?? false,
-            "batteryLevel": device.scanBatteryLevel?.intValue ?? 0
+            "isCharging": self.isCharging, // Use real-time charging status, not cached scan data
+            "batteryLevel": self.batteryLevel > 0 ? self.batteryLevel : (device.scanBatteryLevel?.intValue ?? 0)
         ]
         
         // Add color name
@@ -649,7 +651,11 @@ import ObjectiveC
     // MARK: - Event Sink Helper
     private func sendEvent(_ event: [String: Any]) {
         DispatchQueue.main.async {
-            self.eventSink?(event)
+            if let eventSink = self.eventSink {
+                eventSink(event)
+            } else {
+                print("NexRingService: WARNING - eventSink is nil, cannot send event: \(event)")
+            }
         }
 }
 
@@ -842,6 +848,21 @@ extension NexRingService: SRBleDataProtocal {
     // Required methods for SRBleDataProtocal
     @objc func srBleRealtimeSpo(_ spo: NSNumber!) {
         // Handle real-time SpO2 data
+        if let spo2Value = spo {
+            print("NexRingService: SpO2 reading: \(spo2Value)%")
+            
+            let eventData = [
+                "type": "spo2",
+                "spo2": spo2Value.intValue,
+                "timestamp": Date().timeIntervalSince1970 * 1000
+            ] as [String : Any]
+            
+            // Send SpO2 event to Flutter
+            sendEvent(eventData)
+            
+            // Stop the PPG measurement after getting a reading
+            ringSDK.functionOxygenOrHeartRate(REALTIME_MEASURE_TYPE(rawValue: 1)!, isOpen: false) // REALTIME_MEASURE_SPO = 0x01
+        }
     }
     
     @objc func srBleRealtimeHeartRate(_ hr: NSNumber!) {
@@ -1055,6 +1076,19 @@ extension NexRingService {
         // Store the result callback to be called when temperature data is received
         // We'll need to handle this in the temperature callback
         result(nil) // For now, return nil as the actual temperature will come via callback
+    }
+    
+    private func measureSpO2(result: @escaping FlutterResult) {
+        guard currentDevice != nil else {
+            result(FlutterError(code: "NO_DEVICE", message: "No device connected", details: nil))
+            return
+        }
+        
+        // Start PPG measurement for SpO2
+        ringSDK.functionOxygenOrHeartRate(REALTIME_MEASURE_TYPE(rawValue: 1)!, isOpen: true) // REALTIME_MEASURE_SPO = 0x01
+        
+        // The actual SpO2 data will come via the srBleRealtimeSpo callback
+        result(nil) // Return nil as the actual SpO2 will come via callback
     }
     
     private func startHealthMonitoring(result: @escaping FlutterResult) {

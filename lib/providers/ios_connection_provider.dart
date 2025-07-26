@@ -38,6 +38,9 @@ class IOSConnectionProvider extends ChangeNotifier {
   // Temperature event cache
   Map<String, dynamic>? _lastTemperatureEvent;
 
+  // SpO2 event cache
+  Map<String, dynamic>? _lastSpO2Event;
+
   // Charging state cache
   bool? _lastChargingState;
 
@@ -64,6 +67,9 @@ class IOSConnectionProvider extends ChangeNotifier {
 
   // Temperature event getter
   Map<String, dynamic>? get lastTemperatureEvent => _lastTemperatureEvent;
+
+  // SpO2 event getter
+  Map<String, dynamic>? get lastSpO2Event => _lastSpO2Event;
 
   // Charging state getter
   bool? get lastChargingState => _lastChargingState;
@@ -306,6 +312,9 @@ class IOSConnectionProvider extends ChangeNotifier {
 
         // Store charging state for HealthProvider to access
         _lastChargingState = isCharging;
+
+        // Notify listeners about battery/charging status change
+        notifyListeners();
       } else if (event['type'] == 'deviceInfo') {
         _deviceInfo = event;
         // Update device name from device info if available
@@ -321,6 +330,14 @@ class IOSConnectionProvider extends ChangeNotifier {
           'temperature': event['temperature'] as double?,
           'timestamp': event['timestamp'] as DateTime?,
         };
+      } else if (event['type'] == 'spo2') {
+        print('IOSConnectionProvider: Received SpO2 event: ${event['spo2']}%');
+        _lastSpO2Event = {
+          'spo2': (event['spo2'] as num?)?.toDouble(),
+          'timestamp': event['timestamp'] as DateTime? ?? DateTime.now(),
+        };
+        print('IOSConnectionProvider: SpO2 event received: ${event['spo2']}%');
+        notifyListeners(); // Notify UI that SpO2 data is available
       } else if (event['type'] == 'disconnected') {
         print('IOSConnectionProvider: Received disconnect event');
         _isConnected = false;
@@ -664,6 +681,11 @@ class IOSConnectionProvider extends ChangeNotifier {
   /// Clear the last temperature event after it's been processed
   void clearLastTemperatureEvent() {
     _lastTemperatureEvent = null;
+  }
+
+  /// Clear the last SpO2 event after it's been processed
+  void clearLastSpO2Event() {
+    _lastSpO2Event = null;
   }
 
   /// Clear the last charging state after it's been processed

@@ -24,6 +24,22 @@ class HealthService {
     }
   }
 
+  /// Measure SpO2 (blood oxygen saturation) from the connected device
+  Future<int?> measureSpO2() async {
+    try {
+      print('HealthService: Attempting to measure SpO2');
+
+      if (Platform.isIOS) {
+        return await _measureSpO2iOS();
+      } else {
+        return await _measureSpO2Android();
+      }
+    } catch (e) {
+      print('HealthService: Error measuring SpO2: $e');
+      return null;
+    }
+  }
+
   /// Get finger temperature on iOS using NexRing SDK
   Future<double?> _getFingerTemperatureIOS() async {
     try {
@@ -39,6 +55,25 @@ class HealthService {
       return null;
     } catch (e) {
       print('HealthService: iOS temperature error: $e');
+      return null;
+    }
+  }
+
+  /// Measure SpO2 on iOS using NexRing SDK
+  Future<int?> _measureSpO2iOS() async {
+    try {
+      // Call the iOS native method to measure SpO2
+      final result = await _channel.invokeMethod('measureSpO2');
+
+      if (result != null && result is int) {
+        return result;
+      } else if (result != null && result is double) {
+        return result.round();
+      }
+
+      return null;
+    } catch (e) {
+      print('HealthService: iOS SpO2 error: $e');
       return null;
     }
   }
@@ -61,6 +96,26 @@ class HealthService {
       return null;
     } catch (e) {
       print('HealthService: Android temperature error: $e');
+      return null;
+    }
+  }
+
+  /// Measure SpO2 on Android using Android SDK
+  Future<int?> _measureSpO2Android() async {
+    try {
+      // For Android, we need to use the bluetooth_service channel
+      const MethodChannel bluetoothChannel = MethodChannel('bluetooth_service');
+      final result = await bluetoothChannel.invokeMethod('measureSpO2');
+
+      if (result != null && result is int) {
+        return result;
+      } else if (result != null && result is double) {
+        return result.round();
+      }
+
+      return null;
+    } catch (e) {
+      print('HealthService: Android SpO2 error: $e');
       return null;
     }
   }

@@ -148,6 +148,9 @@ class NexRingService {
           case 'temperature':
             _handleTemperatureUpdate(event);
             break;
+          case 'spo2':
+            _handleSpO2Update(event);
+            break;
         }
       }
     });
@@ -246,6 +249,24 @@ class NexRingService {
       _deviceEventController.add({
         'type': 'temperature',
         'temperature': temperature,
+        'timestamp': timestamp != null
+            ? DateTime.fromMillisecondsSinceEpoch(timestamp.toInt())
+            : DateTime.now(),
+      });
+    }
+  }
+
+  void _handleSpO2Update(Map<dynamic, dynamic> event) {
+    final spo2 = event['spo2'] as int?;
+    final timestamp = event['timestamp'] as double?;
+
+    if (spo2 != null) {
+      print('NexRingService: Received SpO2 update: ${spo2}%');
+
+      // Send SpO2 event to device event stream
+      _deviceEventController.add({
+        'type': 'spo2',
+        'spo2': spo2,
         'timestamp': timestamp != null
             ? DateTime.fromMillisecondsSinceEpoch(timestamp.toInt())
             : DateTime.now(),
