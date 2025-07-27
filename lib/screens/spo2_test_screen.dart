@@ -78,8 +78,10 @@ class _SpO2TestScreenState extends State<SpO2TestScreen> {
   }
 
   void _startBatteryStatusCheck() {
-    // Check battery status every 5 seconds
-    _batteryCheckTimer = Timer.periodic(const Duration(seconds: 5), (timer) {
+    // Force UI updates every 500ms to ensure charging status is reflected immediately
+    _batteryCheckTimer = Timer.periodic(const Duration(milliseconds: 500), (
+      timer,
+    ) {
       if (mounted) {
         final bluetoothProvider = Provider.of<BluetoothProvider>(
           context,
@@ -90,20 +92,27 @@ class _SpO2TestScreenState extends State<SpO2TestScreen> {
           listen: false,
         );
 
-        // Manually request fresh battery status from device
-        bluetoothProvider
-            .requestBatteryStatus()
-            .then((_) {
-              // Update health provider with new charging status
-              final isCharging = bluetoothProvider.deviceBatteryState == 1;
-              healthProvider.setChargingStatus(isCharging);
-              print(
-                'SpO2TestScreen: Timer updated charging status to: $isCharging (battery state: ${bluetoothProvider.deviceBatteryState})',
-              );
-            })
-            .catchError((error) {
-              print('SpO2TestScreen: Error in battery status check: $error');
-            });
+        // Force update charging status from Bluetooth provider
+        final isCharging = bluetoothProvider.isCharging;
+        print(
+          'SpO2TestScreen: Timer check - bluetoothProvider.isCharging: $isCharging, healthProvider.isCharging: ${healthProvider.isCharging}',
+        );
+        if (healthProvider.isCharging != isCharging) {
+          print(
+            'SpO2TestScreen: Timer forced charging status update to: $isCharging',
+          );
+          healthProvider.setChargingStatus(isCharging);
+        }
+
+        // Every 2 seconds, manually request fresh battery status as backup
+        if (timer.tick % 4 == 0) {
+          print('SpO2TestScreen: Manually requesting fresh battery status');
+          bluetoothProvider.requestBatteryStatus();
+
+          // Also refresh device info to get latest battery state
+          print('SpO2TestScreen: Refreshing device info');
+          bluetoothProvider.refreshConnectedDeviceInfo();
+        }
       }
     });
   }
@@ -176,11 +185,17 @@ class _SpO2TestScreenState extends State<SpO2TestScreen> {
             )
           : Consumer2<HealthProvider, BluetoothProvider>(
               builder: (context, healthProvider, bluetoothProvider, child) {
-                // Update charging status when Bluetooth provider changes
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  final isCharging = bluetoothProvider.deviceBatteryState == 1;
+                // Update charging status immediately when Bluetooth provider changes
+                final isCharging = bluetoothProvider.isCharging;
+                print(
+                  'SpO2TestScreen: Consumer rebuild - bluetoothProvider.isCharging: $isCharging, healthProvider.isCharging: ${healthProvider.isCharging}',
+                );
+                if (healthProvider.isCharging != isCharging) {
+                  print(
+                    'SpO2TestScreen: Updating charging status to: $isCharging',
+                  );
                   healthProvider.setChargingStatus(isCharging);
-                });
+                }
 
                 return SingleChildScrollView(
                   padding: const EdgeInsets.all(20),

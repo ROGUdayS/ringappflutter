@@ -123,8 +123,10 @@ class NexRingService {
   void _initializeChannels() {
     // Listen to device events
     _eventChannel.receiveBroadcastStream().listen((dynamic event) {
+      print('NexRingService: Raw event received: $event');
       if (event is Map) {
         final eventType = event['type'] as String?;
+        print('NexRingService: Event type: $eventType');
 
         switch (eventType) {
           case 'scanResults':
@@ -150,6 +152,9 @@ class NexRingService {
             break;
           case 'spo2':
             _handleSpO2Update(event);
+            break;
+          case 'heartRate':
+            _handleHeartRateUpdate(event);
             break;
         }
       }
@@ -271,6 +276,34 @@ class NexRingService {
             ? DateTime.fromMillisecondsSinceEpoch(timestamp.toInt())
             : DateTime.now(),
       });
+    }
+  }
+
+  void _handleHeartRateUpdate(Map<dynamic, dynamic> event) {
+    print('NexRingService: _handleHeartRateUpdate called with event: $event');
+    final heartRate = event['heartRate'] as double?;
+    final timestamp = event['timestamp'] as double?;
+
+    print(
+      'NexRingService: Parsed heartRate: $heartRate, timestamp: $timestamp',
+    );
+
+    if (heartRate != null) {
+      print('NexRingService: Received heart rate update: ${heartRate} BPM');
+
+      // Send heart rate event to device event stream
+      // Keep timestamp as number (milliseconds since epoch) to avoid type casting issues
+      final heartRateEvent = {
+        'type': 'heartRate',
+        'heartRate': heartRate,
+        'timestamp': timestamp ?? DateTime.now().millisecondsSinceEpoch,
+      };
+      print(
+        'NexRingService: Sending heart rate event to device stream: $heartRateEvent',
+      );
+      _deviceEventController.add(heartRateEvent);
+    } else {
+      print('NexRingService: Heart rate is null, not processing event');
     }
   }
 

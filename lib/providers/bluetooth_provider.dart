@@ -61,6 +61,9 @@ class BluetoothProvider extends ChangeNotifier {
   int? get deviceChargingMode => _deviceChargingMode;
   int? get deviceBatteryState => _deviceBatteryState;
 
+  /// Get current charging status as boolean
+  bool get isCharging => _deviceBatteryState == 1;
+
   BluetoothService get bluetoothService =>
       _bluetoothService; // Expose for testing
 
@@ -982,7 +985,17 @@ class BluetoothProvider extends ChangeNotifier {
       }
     }
 
+    // CRITICAL: Notify listeners immediately for real-time UI updates
+    print(
+      'BluetoothProvider: About to notify listeners - current state: $_deviceBatteryState, isCharging: ${_deviceBatteryState == 1}',
+    );
     notifyListeners();
+
+    // Also notify any HealthProvider listeners if available
+    // This ensures the UI charging status updates immediately
+    print(
+      'BluetoothProvider: Notified listeners of battery state change - UI should update immediately',
+    );
   }
 
   /// Get battery information (now uses cached values from automatic monitoring)

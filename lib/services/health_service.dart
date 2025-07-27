@@ -40,6 +40,22 @@ class HealthService {
     }
   }
 
+  /// Measure heart rate from the connected device
+  Future<int?> measureHeartRate() async {
+    try {
+      print('HealthService: Attempting to measure heart rate');
+
+      if (Platform.isIOS) {
+        return await _measureHeartRateiOS();
+      } else {
+        return await _measureHeartRateAndroid();
+      }
+    } catch (e) {
+      print('HealthService: Error measuring heart rate: $e');
+      return null;
+    }
+  }
+
   /// Get finger temperature on iOS using NexRing SDK
   Future<double?> _getFingerTemperatureIOS() async {
     try {
@@ -117,6 +133,88 @@ class HealthService {
     } catch (e) {
       print('HealthService: Android SpO2 error: $e');
       return null;
+    }
+  }
+
+  /// Measure heart rate on iOS using NexRing SDK
+  Future<int?> _measureHeartRateiOS() async {
+    try {
+      // Call the iOS native method to measure heart rate
+      final result = await _channel.invokeMethod('measureHeartRate');
+
+      if (result != null && result is int) {
+        return result;
+      } else if (result != null && result is double) {
+        return result.round();
+      }
+
+      return null;
+    } catch (e) {
+      print('HealthService: iOS heart rate error: $e');
+      return null;
+    }
+  }
+
+  /// Measure heart rate on Android using Android SDK
+  Future<int?> _measureHeartRateAndroid() async {
+    try {
+      // For Android, we need to use the bluetooth_service channel
+      const MethodChannel bluetoothChannel = MethodChannel('bluetooth_service');
+      final result = await bluetoothChannel.invokeMethod('measureHeartRate');
+
+      if (result != null && result is int) {
+        return result;
+      } else if (result != null && result is double) {
+        return result.round();
+      }
+
+      return null;
+    } catch (e) {
+      print('HealthService: Android heart rate error: $e');
+      return null;
+    }
+  }
+
+  /// Stop heart rate monitoring
+  Future<bool> stopHeartRateMonitoring() async {
+    try {
+      print('HealthService: Stopping heart rate monitoring');
+
+      if (Platform.isIOS) {
+        return await _stopHeartRateMonitoringiOS();
+      } else {
+        return await _stopHeartRateMonitoringAndroid();
+      }
+    } catch (e) {
+      print('HealthService: Error stopping heart rate monitoring: $e');
+      return false;
+    }
+  }
+
+  /// Stop heart rate monitoring on iOS
+  Future<bool> _stopHeartRateMonitoringiOS() async {
+    try {
+      const MethodChannel channel = MethodChannel('nexring_service');
+      final result = await channel.invokeMethod('stopHeartRateMonitoring');
+      return result == true;
+    } catch (e) {
+      print('HealthService: iOS stop heart rate error: $e');
+      return false;
+    }
+  }
+
+  /// Stop heart rate monitoring on Android
+  Future<bool> _stopHeartRateMonitoringAndroid() async {
+    try {
+      // For Android, we need to use the bluetooth_service channel
+      const MethodChannel bluetoothChannel = MethodChannel('bluetooth_service');
+      final result = await bluetoothChannel.invokeMethod(
+        'stopHeartRateMonitoring',
+      );
+      return result == true;
+    } catch (e) {
+      print('HealthService: Android stop heart rate error: $e');
+      return false;
     }
   }
 
