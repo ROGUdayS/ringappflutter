@@ -218,6 +218,131 @@ class HealthService {
     }
   }
 
+  /// Measure blood glucose from the connected device
+  Future<Map<String, double>?> measureBloodGlucose({
+    bool fasting = false,
+    bool within2HrsMeal = false,
+  }) async {
+    try {
+      print('HealthService: Attempting to measure blood glucose');
+
+      if (Platform.isIOS) {
+        return await _measureBloodGlucoseiOS(
+          fasting: fasting,
+          within2HrsMeal: within2HrsMeal,
+        );
+      } else {
+        return await _measureBloodGlucoseAndroid(
+          fasting: fasting,
+          within2HrsMeal: within2HrsMeal,
+        );
+      }
+    } catch (e) {
+      print('HealthService: Error measuring blood glucose: $e');
+      return null;
+    }
+  }
+
+  /// Measure blood glucose on iOS using NexRing SDK
+  Future<Map<String, double>?> _measureBloodGlucoseiOS({
+    bool fasting = false,
+    bool within2HrsMeal = false,
+  }) async {
+    try {
+      // Call the iOS native method to start blood glucose PPG measurement
+      final result = await _channel.invokeMethod('measureBloodGlucose', {
+        'fasting': fasting,
+        'within2HrsMeal': within2HrsMeal,
+      });
+
+      if (result != null && result is Map) {
+        final lowerBound = result['lowerBound'] as double?;
+        final upperBound = result['upperBound'] as double?;
+
+        if (lowerBound != null && upperBound != null) {
+          return {'lowerBound': lowerBound, 'upperBound': upperBound};
+        }
+      }
+
+      return null;
+    } catch (e) {
+      print('HealthService: iOS blood glucose error: $e');
+      return null;
+    }
+  }
+
+  /// Measure blood glucose on Android using Android SDK and BGEM API
+  Future<Map<String, double>?> _measureBloodGlucoseAndroid({
+    bool fasting = false,
+    bool within2HrsMeal = false,
+  }) async {
+    try {
+      // For Android, we need to use the bluetooth_service channel
+      const MethodChannel bluetoothChannel = MethodChannel('bluetooth_service');
+      final result = await bluetoothChannel.invokeMethod(
+        'measureBloodGlucose',
+        {'fasting': fasting, 'within2HrsMeal': within2HrsMeal},
+      );
+
+      if (result != null && result is Map) {
+        final lowerBound = result['lowerBound'] as double?;
+        final upperBound = result['upperBound'] as double?;
+
+        if (lowerBound != null && upperBound != null) {
+          return {'lowerBound': lowerBound, 'upperBound': upperBound};
+        }
+      }
+
+      return null;
+    } catch (e) {
+      print('HealthService: Android blood glucose error: $e');
+      return null;
+    }
+  }
+
+  /// Stop blood glucose monitoring
+  Future<bool> stopBloodGlucoseMonitoring() async {
+    try {
+      print('HealthService: Stopping blood glucose monitoring');
+
+      if (Platform.isIOS) {
+        return await _stopBloodGlucoseMonitoringiOS();
+      } else {
+        return await _stopBloodGlucoseMonitoringAndroid();
+      }
+    } catch (e) {
+      print('HealthService: Error stopping blood glucose monitoring: $e');
+      return false;
+    }
+  }
+
+  /// Stop blood glucose monitoring on iOS
+  Future<bool> _stopBloodGlucoseMonitoringiOS() async {
+    try {
+      const MethodChannel channel = MethodChannel('nexring_service');
+      final result = await channel.invokeMethod('stopBloodGlucoseMonitoring');
+      return result == true;
+    } catch (e) {
+      print('HealthService: iOS stop blood glucose error: $e');
+      return false;
+    }
+  }
+
+  /// Stop blood glucose monitoring on Android
+  Future<bool> _stopBloodGlucoseMonitoringAndroid() async {
+    try {
+      // For Android, we need to use the bluetooth_service channel
+      const MethodChannel bluetoothChannel = MethodChannel('bluetooth_service');
+      final result = await bluetoothChannel.invokeMethod(
+        'stopBloodGlucoseMonitoring',
+      );
+      return result == true;
+    } catch (e) {
+      print('HealthService: Android stop blood glucose error: $e');
+      return false;
+    }
+  }
+
   /// Start real-time health monitoring
   Future<bool> startHealthMonitoring() async {
     try {

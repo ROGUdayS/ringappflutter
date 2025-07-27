@@ -23,6 +23,13 @@ class HealthProvider extends ChangeNotifier {
   bool _isMeasuringHeartRate = false;
   List<HeartRateReading> _heartRateHistory = [];
 
+  // Blood glucose data
+  double? _latestBloodGlucoseLower;
+  double? _latestBloodGlucoseUpper;
+  DateTime? _bloodGlucoseTimestamp;
+  bool _isMeasuringBloodGlucose = false;
+  List<BloodGlucoseReading> _bloodGlucoseHistory = [];
+
   // Other health metrics
   int? _latestHRV;
   int? _latestSteps;
@@ -47,6 +54,12 @@ class HealthProvider extends ChangeNotifier {
   bool get isMeasuringHeartRate => _isMeasuringHeartRate;
   List<HeartRateReading> get heartRateHistory => _heartRateHistory;
 
+  double? get latestBloodGlucoseLower => _latestBloodGlucoseLower;
+  double? get latestBloodGlucoseUpper => _latestBloodGlucoseUpper;
+  DateTime? get bloodGlucoseTimestamp => _bloodGlucoseTimestamp;
+  bool get isMeasuringBloodGlucose => _isMeasuringBloodGlucose;
+  List<BloodGlucoseReading> get bloodGlucoseHistory => _bloodGlucoseHistory;
+
   int? get latestHRV => _latestHRV;
   int? get latestSteps => _latestSteps;
   bool get isConnected => _isConnected;
@@ -57,6 +70,7 @@ class HealthProvider extends ChangeNotifier {
     _loadTemperatureHistory();
     _loadSpO2History();
     _loadHeartRateHistory();
+    _loadBloodGlucoseHistory();
   }
 
   void _updateConnectionStatus() {
@@ -306,6 +320,83 @@ class HealthProvider extends ChangeNotifier {
     }
   }
 
+  /// Measure blood glucose from the connected device
+  Future<void> measureBloodGlucose({
+    bool fasting = false,
+    bool within2HrsMeal = false,
+  }) async {
+    final blockReason = getHealthMeasurementBlockReason();
+    if (blockReason != null) {
+      print('HealthProvider: Cannot measure blood glucose - $blockReason');
+      return;
+    }
+
+    setState(() {
+      _isMeasuringBloodGlucose = true;
+    });
+
+    try {
+      final result = await _healthService.measureBloodGlucose(
+        fasting: fasting,
+        within2HrsMeal: within2HrsMeal,
+      );
+
+      if (result != null) {
+        _latestBloodGlucoseLower = result['lowerBound'];
+        _latestBloodGlucoseUpper = result['upperBound'];
+        _bloodGlucoseTimestamp = DateTime.now();
+
+        // Add to history
+        _bloodGlucoseHistory.insert(
+          0,
+          BloodGlucoseReading(
+            lowerBound: result['lowerBound']!,
+            upperBound: result['upperBound']!,
+            timestamp: _bloodGlucoseTimestamp!,
+            fasting: fasting,
+            within2HrsMeal: within2HrsMeal,
+          ),
+        );
+
+        // Keep only last 10 readings
+        if (_bloodGlucoseHistory.length > 10) {
+          _bloodGlucoseHistory = _bloodGlucoseHistory.take(10).toList();
+        }
+
+        // Save to local storage
+        _saveBloodGlucoseHistory();
+
+        print(
+          'HealthProvider: Blood glucose measured: ${result['lowerBound']}-${result['upperBound']} mmol/L',
+        );
+      }
+    } catch (e) {
+      print('HealthProvider: Error measuring blood glucose: $e');
+    } finally {
+      setState(() {
+        _isMeasuringBloodGlucose = false;
+      });
+    }
+  }
+
+  /// Stop blood glucose monitoring
+  Future<bool> stopBloodGlucoseMonitoring() async {
+    try {
+      final success = await _healthService.stopBloodGlucoseMonitoring();
+      if (success) {
+        _isMeasuringBloodGlucose = false;
+        notifyListeners();
+        print('HealthProvider: Blood glucose monitoring stopped successfully');
+      } else {
+        print('HealthProvider: Failed to stop blood glucose monitoring');
+      }
+      return success;
+    } catch (e) {
+      print('HealthProvider: Error stopping blood glucose monitoring: $e');
+      return false;
+    }
+  }
+
   /// Update heart rate from event (for iOS real-time updates)
   void updateHeartRateFromEvent(int heartRate, DateTime timestamp) {
     _latestHeartRate = heartRate;
@@ -328,6 +419,37 @@ class HealthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Update blood glucose from event (for iOS real-time updates)
+  void updateBloodGlucoseFromEvent(
+    double lowerBound,
+    double upperBound,
+    DateTime timestamp,
+  ) {
+    _latestBloodGlucoseLower = lowerBound;
+    _latestBloodGlucoseUpper = upperBound;
+    _bloodGlucoseTimestamp = timestamp;
+
+    // Add to history
+    _bloodGlucoseHistory.insert(
+      0,
+      BloodGlucoseReading(
+        lowerBound: lowerBound,
+        upperBound: upperBound,
+        timestamp: timestamp,
+      ),
+    );
+
+    // Keep only last 10 readings
+    if (_bloodGlucoseHistory.length > 10) {
+      _bloodGlucoseHistory = _bloodGlucoseHistory.take(10).toList();
+    }
+
+    // Save to local storage
+    _saveBloodGlucoseHistory();
+
+    notifyListeners();
+  }
+
   /// Check for heart rate events from iOS connection provider
   void checkForHeartRateEvents(IOSConnectionProvider iosProvider) {
     final heartRateEvent = iosProvider.lastHeartRateEvent;
@@ -346,6 +468,14 @@ class HealthProvider extends ChangeNotifier {
         iosProvider.clearLastHeartRateEvent();
       }
     }
+  }
+
+  /// Check for blood glucose events from iOS connection provider
+  void checkForBloodGlucoseEvents(IOSConnectionProvider iosProvider) {
+    // For now, we'll skip the iOS event checking since it requires additional
+    // implementation in the iOS connection provider. The blood glucose measurement
+    // will work through direct method calls instead.
+    // TODO: Implement iOS blood glucose event handling when needed
   }
 
   /// Check for charging state events from iOS connection provider
@@ -394,6 +524,13 @@ class HealthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _loadBloodGlucoseHistory() {
+    // Load blood glucose history from local storage
+    // This will be implemented when we add local storage
+    _bloodGlucoseHistory = [];
+    notifyListeners();
+  }
+
   void _saveTemperatureHistory() {
     // Save temperature history to local storage
     // This will be implemented when we add local storage
@@ -406,6 +543,11 @@ class HealthProvider extends ChangeNotifier {
 
   void _saveHeartRateHistory() {
     // Save heart rate history to local storage
+    // This will be implemented when we add local storage
+  }
+
+  void _saveBloodGlucoseHistory() {
+    // Save blood glucose history to local storage
     // This will be implemented when we add local storage
   }
 
@@ -442,7 +584,10 @@ class HealthProvider extends ChangeNotifier {
   /// Check if health measurements are allowed
   /// Returns true if device is connected, not charging, and not currently measuring
   bool canPerformHealthMeasurement() {
-    return _isConnected && !_isCharging && !_isMeasuringHeartRate;
+    return _isConnected &&
+        !_isCharging &&
+        !_isMeasuringHeartRate &&
+        !_isMeasuringBloodGlucose;
   }
 
   /// Get the reason why health measurements are not allowed
@@ -511,6 +656,42 @@ class HeartRateReading {
     return HeartRateReading(
       heartRate: json['heartRate'] as int,
       timestamp: DateTime.parse(json['timestamp'] as String),
+    );
+  }
+}
+
+class BloodGlucoseReading {
+  final double lowerBound;
+  final double upperBound;
+  final DateTime timestamp;
+  final bool fasting;
+  final bool within2HrsMeal;
+
+  BloodGlucoseReading({
+    required this.lowerBound,
+    required this.upperBound,
+    required this.timestamp,
+    this.fasting = false,
+    this.within2HrsMeal = false,
+  });
+
+  Map<String, dynamic> toJson() {
+    return {
+      'lowerBound': lowerBound,
+      'upperBound': upperBound,
+      'timestamp': timestamp.toIso8601String(),
+      'fasting': fasting,
+      'within2HrsMeal': within2HrsMeal,
+    };
+  }
+
+  factory BloodGlucoseReading.fromJson(Map<String, dynamic> json) {
+    return BloodGlucoseReading(
+      lowerBound: (json['lowerBound'] as num).toDouble(),
+      upperBound: (json['upperBound'] as num).toDouble(),
+      timestamp: DateTime.parse(json['timestamp'] as String),
+      fasting: json['fasting'] as bool? ?? false,
+      within2HrsMeal: json['within2HrsMeal'] as bool? ?? false,
     );
   }
 }

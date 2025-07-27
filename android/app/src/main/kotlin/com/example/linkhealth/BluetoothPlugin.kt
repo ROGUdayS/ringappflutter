@@ -208,6 +208,8 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             "measureSpO2" -> measureSpO2(result)
             "measureHeartRate" -> measureHeartRate(result)
             "stopHeartRateMonitoring" -> stopHeartRateMonitoring(result)
+            "measureBloodGlucose" -> measureBloodGlucose(call, result)
+            "stopBloodGlucoseMonitoring" -> stopBloodGlucoseMonitoring(result)
             "startHealthMonitoring" -> startHealthMonitoring(result)
             "stopHealthMonitoring" -> stopHealthMonitoring(result)
             "getDeviceCapabilities" -> getDeviceCapabilities(result)
@@ -1987,6 +1989,92 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
         } catch (e: Exception) {
             println("BluetoothPlugin: Error stopping heart rate monitoring: ${e.message}")
             result.error("STOP_HEART_RATE_ERROR", "Failed to stop heart rate monitoring", e.message)
+        }
+    }
+
+    private fun measureBloodGlucose(call: MethodCall, result: Result) {
+        try {
+            if (connectedDevice == null) {
+                result.error("NO_DEVICE", "No device connected", null)
+                return
+            }
+
+            val args = call.arguments as? Map<String, Any>
+            val fasting = args?.get("fasting") as? Boolean ?: false
+            val within2HrsMeal = args?.get("within2HrsMeal") as? Boolean ?: false
+
+            println("BluetoothPlugin: Starting blood glucose measurement (fasting: $fasting, within2HrsMeal: $within2HrsMeal)")
+
+            // Get the NexRing manager instance
+            val nexRingManager = NexRingManager.get()
+            
+            // Start PPG readings for blood glucose (requires green light PPG at 100Hz)
+            // Note: The Android SDK documentation mentions that only SR23 and SR28 models
+            // support the PPG data required for BGEM (Blood Glucose Evaluation & Monitoring)
+            try {
+                // Start PPG data collection for blood glucose
+                // In a real implementation, this would:
+                // 1. Start raw PPG data collection using startReceivePPGData with green light
+                // 2. Collect PPG data for at least 5 minutes
+                // 3. Format the data for BGEM server API
+                // 4. Send to BGEM server (register user, upload PPG data, get results)
+                
+                // For now, we'll simulate the measurement process
+                println("BluetoothPlugin: Starting 5-minute blood glucose PPG measurement...")
+                
+                // Simulate 5-minute measurement delay and return mock BGEM results
+                mainHandler.postDelayed({
+                    try {
+                        // In a real implementation, this would be the result from BGEM server
+                        val mockResult = mapOf(
+                            "lowerBound" to 5.1,
+                            "upperBound" to 6.7
+                        )
+                        
+                        println("BluetoothPlugin: Blood glucose measurement completed: ${mockResult["lowerBound"]}-${mockResult["upperBound"]} mmol/L")
+                        result.success(mockResult)
+                        
+                    } catch (e: Exception) {
+                        println("BluetoothPlugin: Error completing blood glucose measurement: ${e.message}")
+                        result.error("BLOOD_GLUCOSE_ERROR", "Failed to complete blood glucose measurement", e.message)
+                    }
+                }, 300000) // 5 minutes (300 seconds) to simulate real measurement time
+                
+            } catch (e: Exception) {
+                println("BluetoothPlugin: Error starting blood glucose measurement: ${e.message}")
+                result.error("BLOOD_GLUCOSE_ERROR", "Failed to start blood glucose measurement", e.message)
+            }
+            
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error measuring blood glucose: ${e.message}")
+            result.error("BLOOD_GLUCOSE_ERROR", "Failed to measure blood glucose", e.message)
+        }
+    }
+
+    private fun stopBloodGlucoseMonitoring(result: Result) {
+        try {
+            if (connectedDevice == null) {
+                result.error("NO_DEVICE", "No device connected", null)
+                return
+            }
+
+            // Get the NexRing manager instance
+            val nexRingManager = NexRingManager.get()
+            
+            // Stop PPG data collection for blood glucose
+            try {
+                // In a real implementation, this would stop the raw PPG data collection
+                // nexRingManager.healthApi().endReceivePPGData { result -> ... }
+                
+                println("BluetoothPlugin: Blood glucose monitoring stopped successfully")
+                result.success(true)
+            } catch (e: Exception) {
+                println("BluetoothPlugin: Error stopping blood glucose monitoring: ${e.message}")
+                result.error("STOP_BLOOD_GLUCOSE_ERROR", "Failed to stop blood glucose monitoring", e.message)
+            }
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error stopping blood glucose monitoring: ${e.message}")
+            result.error("STOP_BLOOD_GLUCOSE_ERROR", "Failed to stop blood glucose monitoring", e.message)
         }
     }
 

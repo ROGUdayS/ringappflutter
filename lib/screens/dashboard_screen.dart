@@ -12,6 +12,7 @@ import 'device_management_screen.dart';
 import 'temperature_test_screen.dart';
 import 'spo2_test_screen.dart';
 import 'heart_rate_test_screen.dart';
+import 'blood_glucose_test_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -639,15 +640,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
             const SizedBox(width: 12),
             Expanded(
               child: _buildHealthActionCard(
-                'Sleep Data',
-                'View sleep analytics',
-                Icons.bedtime,
+                'Blood Glucose',
+                'Monitor glucose levels',
+                Icons.bloodtype,
                 () {
-                  // TODO: Implement sleep data viewing
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Sleep analytics coming soon!'),
-                      backgroundColor: Colors.blue,
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) => const BloodGlucoseTestScreen(),
                     ),
                   );
                 },
