@@ -41,6 +41,9 @@ class IOSConnectionProvider extends ChangeNotifier {
   // SpO2 event cache
   Map<String, dynamic>? _lastSpO2Event;
 
+  // Heart rate event cache
+  Map<String, dynamic>? _lastHeartRateEvent;
+
   // Charging state cache
   bool? _lastChargingState;
 
@@ -70,6 +73,9 @@ class IOSConnectionProvider extends ChangeNotifier {
 
   // SpO2 event getter
   Map<String, dynamic>? get lastSpO2Event => _lastSpO2Event;
+
+  // Heart rate event getter
+  Map<String, dynamic>? get lastHeartRateEvent => _lastHeartRateEvent;
 
   // Charging state getter
   bool? get lastChargingState => _lastChargingState;
@@ -298,6 +304,8 @@ class IOSConnectionProvider extends ChangeNotifier {
     });
 
     _nexRingService.deviceEventStream.listen((event) {
+      print('IOSConnectionProvider: Received event from iOS: $event');
+      print('IOSConnectionProvider: Event type: ${event['type']}');
       _lastEvent = '${event['type']}: ${event.toString()}';
 
       if (event['type'] == 'batteryUpdate') {
@@ -325,6 +333,20 @@ class IOSConnectionProvider extends ChangeNotifier {
         };
         print('IOSConnectionProvider: SpO2 event received: ${event['spo2']}%');
         notifyListeners(); // Notify UI that SpO2 data is available
+      } else if (event['type'] == 'heartRate') {
+        print(
+          'IOSConnectionProvider: Received heart rate event: ${event['heartRate']} BPM',
+        );
+        _lastHeartRateEvent = {
+          'heartRate': (event['heartRate'] as num?)?.toDouble(),
+          'timestamp':
+              event['timestamp']
+                  as num?, // Keep as num (milliseconds since epoch)
+        };
+        print(
+          'IOSConnectionProvider: Heart rate event received: ${event['heartRate']} BPM',
+        );
+        notifyListeners(); // Notify UI that heart rate data is available
       } else if (event['type'] == 'disconnected') {
         print('IOSConnectionProvider: Received disconnect event');
         _isConnected = false;
@@ -688,6 +710,10 @@ class IOSConnectionProvider extends ChangeNotifier {
   /// Clear the last SpO2 event after it's been processed
   void clearLastSpO2Event() {
     _lastSpO2Event = null;
+  }
+
+  void clearLastHeartRateEvent() {
+    _lastHeartRateEvent = null;
   }
 
   /// Clear the last charging state after it's been processed

@@ -44,6 +44,9 @@ import ObjectiveC
     private var batteryMonitorTimer: Timer?
     private var lastBatteryLevel: Int?
     private var lastChargingState: Bool?
+    
+    // Heart rate monitoring counter
+    private static var heartRateReadings: Int = 0
 
     // MARK: - Initialization
     override init() {
@@ -168,6 +171,10 @@ import ObjectiveC
             getFingerTemperature(result: result)
         case "measureSpO2":
             measureSpO2(result: result)
+        case "measureHeartRate":
+            measureHeartRate(result: result)
+        case "stopHeartRateMonitoring":
+            stopHeartRateMonitoring(result: result)
         case "startHealthMonitoring":
             startHealthMonitoring(result: result)
         case "stopHealthMonitoring":
@@ -713,8 +720,10 @@ import ObjectiveC
     
     // MARK: - Event Sink Helper
     private func sendEvent(_ event: [String: Any]) {
+        print("NexRingService: sendEvent called with: \(event)")
         DispatchQueue.main.async {
             if let eventSink = self.eventSink {
+                print("NexRingService: Sending event to Flutter: \(event)")
                 eventSink(event)
             } else {
                 print("NexRingService: WARNING - eventSink is nil, cannot send event: \(event)")
@@ -931,6 +940,27 @@ extension NexRingService: SRBleDataProtocal {
     
     @objc func srBleRealtimeHeartRate(_ hr: NSNumber!) {
         // Handle real-time heart rate data
+        print("NexRingService: Heart rate received: \(hr)")
+        
+        // Send heart rate data to Flutter
+        let eventData: [String: Any] = [
+            "type": "heartRate",
+            "heartRate": hr.doubleValue,
+            "timestamp": Date().timeIntervalSince1970 * 1000
+        ]
+        print("NexRingService: Sending heart rate event to Flutter: \(eventData)")
+        sendEvent(eventData)
+        
+        // Stop heart rate monitoring after receiving a few stable readings
+        // This prevents continuous monitoring
+        NexRingService.heartRateReadings += 1
+        
+        if NexRingService.heartRateReadings >= 1 {
+            // Stop heart rate monitoring after 1 reading
+            ringSDK.functionOxygenOrHeartRate(REALTIME_MEASURE_TYPE(rawValue: 0)!, isOpen: false)
+            print("NexRingService: Heart rate monitoring stopped after 1 reading")
+            NexRingService.heartRateReadings = 0 // Reset for next measurement
+        }
     }
     
     @objc func srBleRealtimeHrv(_ hrv: NSNumber!) {
@@ -1034,6 +1064,7 @@ extension NexRingService: SRBleDataProtocal {
 extension NexRingService: FlutterStreamHandler {
     
     func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+        print("NexRingService: Event sink set up successfully")
         eventSink = events
         return nil
     }
@@ -1172,6 +1203,38 @@ extension NexRingService {
         
         // The actual SpO2 data will come via the srBleRealtimeSpo callback
         result(nil) // Return nil as the actual SpO2 will come via callback
+    }
+    
+    private func measureHeartRate(result: @escaping FlutterResult) {
+        guard currentDevice != nil else {
+            result(FlutterError(code: "NO_DEVICE", message: "No device connected", details: nil))
+            return
+        }
+        
+        // Start PPG measurement for heart rate only
+        ringSDK.functionOxygenOrHeartRate(REALTIME_MEASURE_TYPE(rawValue: 0)!, isOpen: true) // REALTIME_MEASURE_HR = 0x00
+        
+        // Set a timer to automatically stop heart rate monitoring after 30 seconds
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30.0) {
+            self.ringSDK.functionOxygenOrHeartRate(REALTIME_MEASURE_TYPE(rawValue: 0)!, isOpen: false)
+            print("NexRingService: Heart rate monitoring stopped automatically after 30 seconds")
+        }
+        
+        // The actual heart rate data will come via the srBleRealtimeHeartRate callback
+        result(nil) // Return nil as the actual heart rate will come via callback
+    }
+    
+    private func stopHeartRateMonitoring(result: @escaping FlutterResult) {
+        guard currentDevice != nil else {
+            result(FlutterError(code: "NO_DEVICE", message: "No device connected", details: nil))
+            return
+        }
+        
+        // Stop PPG measurement for heart rate
+        ringSDK.functionOxygenOrHeartRate(REALTIME_MEASURE_TYPE(rawValue: 0)!, isOpen: false) // REALTIME_MEASURE_HR = 0x00
+        print("NexRingService: Heart rate monitoring stopped manually")
+        
+        result(true)
     }
     
     private func startHealthMonitoring(result: @escaping FlutterResult) {
