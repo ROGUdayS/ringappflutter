@@ -520,7 +520,7 @@ import ObjectiveC
             return
         }
         
-        print("NexRingService: Starting optimized battery monitoring with 2-second intervals")
+        print("NexRingService: 🚀 Starting ULTRA-FAST battery monitoring with 50ms polling + instant callbacks")
         
         // Stop any existing timer
         batteryMonitorTimer?.invalidate()
@@ -528,15 +528,16 @@ import ObjectiveC
         // Get initial battery state immediately
         ringSDK.functionGetDeviceBattery()
         
-        // Start periodic battery monitoring every 2 seconds for faster response
-        batteryMonitorTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+        // Start ULTRA-FAST periodic battery monitoring every 50ms for INSTANT response
+        // This complements the real-time srBleDeviceBatteryLevel callback
+        batteryMonitorTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
             guard let self = self, self.currentDevice != nil else { return }
             
-            print("NexRingService: Requesting battery status for periodic monitoring")
+            print("NexRingService: ⚡ Ultra-fast battery status request (50ms)")
             self.ringSDK.functionGetDeviceBattery()
         }
         
-        print("NexRingService: Optimized battery monitoring started with 2-second intervals")
+        print("NexRingService: 🚀 ULTRA-FAST battery monitoring started - 50ms polling + instant callbacks for immediate charging detection")
         result(true)
     }
     
@@ -554,24 +555,24 @@ import ObjectiveC
         result(true)
     }
     
-    // Automatically start battery monitoring after successful connection and binding
+    // Automatically start ultra-fast battery monitoring after successful connection and binding
     private func startAutomaticBatteryMonitoring() {
         guard currentDevice != nil else { return }
         
-        print("NexRingService: Auto-starting optimized battery monitoring after successful connection and binding")
+        print("NexRingService: 🚀 Auto-starting ULTRA-AGGRESSIVE battery monitoring after successful connection and binding")
         
         startBatteryMonitoring { result in
             switch result {
             case is Bool:
                 if result as! Bool {
-                    print("NexRingService: Automatic optimized battery monitoring started successfully")
+                    print("NexRingService: 🚀 Automatic ULTRA-AGGRESSIVE battery monitoring started successfully")
                 } else {
-                    print("NexRingService: Failed to start automatic battery monitoring")
+                    print("NexRingService: ❌ Failed to start automatic ULTRA-AGGRESSIVE battery monitoring")
                 }
             case let error as FlutterError:
-                print("NexRingService: Failed to start automatic battery monitoring: \(error.message ?? "Unknown error")")
+                print("NexRingService: ❌ Failed to start automatic ULTRA-AGGRESSIVE battery monitoring: \(error.message ?? "Unknown error")")
             default:
-                print("NexRingService: Unexpected result from battery monitoring start")
+                print("NexRingService: Unexpected result from ULTRA-AGGRESSIVE battery monitoring start")
             }
         }
     }
@@ -861,8 +862,9 @@ extension NexRingService: SRBleDataProtocal {
         
         // If device is already bound, start battery monitoring immediately
         if service.isBinded {
-            print("NexRingService: Device is already bound, starting automatic battery monitoring")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+            print("NexRingService: Device is already bound, starting immediate ultra-fast battery monitoring")
+            // Start immediately instead of waiting 1 second
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                 self.startAutomaticBatteryMonitoring()
             }
         }
@@ -968,7 +970,7 @@ extension NexRingService: SRBleDataProtocal {
     }
     
     @objc func srBleDeviceBatteryLevel(_ batteryLevel: UInt, isCharging: Bool) {
-        // Handle real-time battery level and charging state updates from device
+        // Handle INSTANT real-time battery level and charging state updates from device
         let currentLevel = Int(batteryLevel)
         let currentChargingState = isCharging
         
@@ -977,9 +979,9 @@ extension NexRingService: SRBleDataProtocal {
         let stateChanged = lastChargingState != currentChargingState
         
         if levelChanged || stateChanged {
-            print("NexRingService: 🔋 Battery state changed - Level: \(currentLevel) (was: \(lastBatteryLevel ?? -1)), Charging: \(currentChargingState) (was: \(lastChargingState ?? false))")
+            print("NexRingService: ⚡ INSTANT CALLBACK - Battery state changed - Level: \(currentLevel) (was: \(lastBatteryLevel ?? -1)), Charging: \(currentChargingState) (was: \(lastChargingState ?? false))")
             
-            // Update cached values
+            // Update cached values immediately
             lastBatteryLevel = currentLevel
             lastChargingState = currentChargingState
             
@@ -987,13 +989,17 @@ extension NexRingService: SRBleDataProtocal {
             self.batteryLevel = currentLevel
             self.isCharging = currentChargingState
             
-            // Send battery update event to Flutter only when state changes
+            // Send INSTANT battery update event to Flutter
             sendEvent([
                 "type": "batteryUpdate",
                 "batteryLevel": currentLevel,
                 "isCharging": currentChargingState,
-                "timestamp": Date().timeIntervalSince1970 * 1000
+                "timestamp": Date().timeIntervalSince1970 * 1000,
+                "source": "instantCallback"
             ])
+        } else {
+            // Even if values haven't changed, log for debugging
+            print("NexRingService: Battery callback received - Level: \(currentLevel), Charging: \(currentChargingState) (no change)")
         }
     }
     
@@ -1021,9 +1027,9 @@ extension NexRingService: SRBleDataProtocal {
         // Handle binding status
         self.isBound = isBinded
         
-        // If device is bound and connected, start automatic battery monitoring
+        // If device is bound and connected, start immediate ultra-fast battery monitoring
         if isBinded && currentDevice != nil {
-            print("NexRingService: Device is bound, starting automatic battery monitoring")
+            print("NexRingService: Device is bound, starting immediate ultra-fast battery monitoring")
             startAutomaticBatteryMonitoring()
         }
     }

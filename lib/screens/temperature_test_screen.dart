@@ -79,8 +79,10 @@ class _TemperatureTestScreenState extends State<TemperatureTestScreen> {
   }
 
   void _startBatteryStatusCheck() {
-    // Check battery status every 5 seconds
-    _batteryCheckTimer = Timer.periodic(const Duration(seconds: 5), (timer) {
+    // Force UI updates every 500ms to ensure charging status is reflected immediately
+    _batteryCheckTimer = Timer.periodic(const Duration(milliseconds: 500), (
+      timer,
+    ) {
       if (mounted) {
         final bluetoothProvider = Provider.of<BluetoothProvider>(
           context,
@@ -91,22 +93,14 @@ class _TemperatureTestScreenState extends State<TemperatureTestScreen> {
           listen: false,
         );
 
-        // Get fresh battery info
-        bluetoothProvider
-            .getBatteryInfo()
-            .then((_) {
-              // Update health provider with new charging status
-              final isCharging = bluetoothProvider.deviceBatteryState == 1;
-              healthProvider.setChargingStatus(isCharging);
-              print(
-                'TemperatureTestScreen: Timer updated charging status to: $isCharging (battery state: ${bluetoothProvider.deviceBatteryState})',
-              );
-            })
-            .catchError((error) {
-              print(
-                'TemperatureTestScreen: Error in battery status check: $error',
-              );
-            });
+        // Force update charging status from Bluetooth provider
+        final isCharging = bluetoothProvider.isCharging;
+        if (healthProvider.isCharging != isCharging) {
+          print(
+            'TemperatureTestScreen: Timer forced charging status update to: $isCharging',
+          );
+          healthProvider.setChargingStatus(isCharging);
+        }
       }
     });
   }
@@ -170,11 +164,14 @@ class _TemperatureTestScreenState extends State<TemperatureTestScreen> {
             )
           : Consumer2<HealthProvider, BluetoothProvider>(
               builder: (context, healthProvider, bluetoothProvider, child) {
-                // Update charging status when Bluetooth provider changes
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  final isCharging = bluetoothProvider.deviceBatteryState == 1;
+                // Update charging status immediately when Bluetooth provider changes
+                final isCharging = bluetoothProvider.isCharging;
+                if (healthProvider.isCharging != isCharging) {
+                  print(
+                    'TemperatureTestScreen: Updating charging status to: $isCharging',
+                  );
                   healthProvider.setChargingStatus(isCharging);
-                });
+                }
 
                 return SingleChildScrollView(
                   padding: const EdgeInsets.all(20),
