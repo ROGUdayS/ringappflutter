@@ -473,6 +473,23 @@ class BluetoothService {
     }
   }
 
+  /// Manually request battery status from device
+  Future<bool> requestBatteryStatus() async {
+    try {
+      if (Platform.isAndroid) {
+        final result = await _channel.invokeMethod('requestBatteryStatus');
+        return result ?? false;
+      } else if (Platform.isIOS) {
+        final result = await _nexRingService.requestBatteryStatus();
+        return result;
+      }
+      return false;
+    } catch (e) {
+      print('Error requesting battery status: $e');
+      return false;
+    }
+  }
+
   /// Stop real-time battery monitoring
   Future<bool> stopBatteryMonitoring() async {
     try {

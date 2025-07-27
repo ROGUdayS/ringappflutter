@@ -40,6 +40,14 @@ import ObjectiveC
     private var isBound: Bool = false
     private var currentFirmwareVersion: String = "" // Store firmware version separately
     
+    // Battery monitoring properties for optimized response
+    private var batteryMonitorTimer: Timer?
+    private var lastBatteryLevel: Int?
+    private var lastChargingState: Bool?
+    
+    // Heart rate monitoring counter
+    private static var heartRateReadings: Int = 0
+
     // MARK: - Initialization
     override init() {
         super.init()
@@ -127,6 +135,8 @@ import ObjectiveC
             getDeviceInfo(result: result)
         case "getBatteryInfo":
             getBatteryInfo(result: result)
+        case "requestBatteryStatus":
+            requestBatteryStatus(result: result)
         case "bindDevice":
             bindDevice(result: result)
         case "unbindDevice":
@@ -159,6 +169,12 @@ import ObjectiveC
             forgetDevice(result: result)
         case "getFingerTemperature":
             getFingerTemperature(result: result)
+        case "measureSpO2":
+            measureSpO2(result: result)
+        case "measureHeartRate":
+            measureHeartRate(result: result)
+        case "stopHeartRateMonitoring":
+            stopHeartRateMonitoring(result: result)
         case "startHealthMonitoring":
             startHealthMonitoring(result: result)
         case "stopHealthMonitoring":
@@ -343,8 +359,8 @@ import ObjectiveC
             "isSupportSportMode": device.isSupportSportMode,
             "isSupportEcg": device.isSupportEcg,
             "chargeType": device.chargeType?.intValue ?? -1,
-            "isCharging": device.scanIsCharge?.boolValue ?? false,
-            "batteryLevel": device.scanBatteryLevel?.intValue ?? 0
+            "isCharging": self.isCharging, // Use real-time charging status, not cached scan data
+            "batteryLevel": self.batteryLevel > 0 ? self.batteryLevel : (device.scanBatteryLevel?.intValue ?? 0)
         ]
         
         // Add color name
@@ -392,6 +408,26 @@ import ObjectiveC
         }
         
         // Request battery information from device
+        ringSDK.functionGetDeviceBattery()
+        
+        // Return current cached values immediately, but the callback will update them
+        let batteryInfo: [String: Any] = [
+            "batteryLevel": self.batteryLevel,
+            "isCharging": self.isCharging,
+            "timestamp": Date().timeIntervalSince1970 * 1000
+        ]
+        result(batteryInfo)
+    }
+    
+    private func requestBatteryStatus(result: @escaping FlutterResult) {
+        guard currentDevice != nil else {
+            result(FlutterError(code: "NO_DEVICE", message: "No device connected", details: nil))
+            return
+        }
+        
+        print("NexRingService: Manually requesting battery status from device")
+        
+        // Request fresh battery information from device
         ringSDK.functionGetDeviceBattery()
         
         // Return current cached values immediately, but the callback will update them
@@ -484,24 +520,61 @@ import ObjectiveC
             return
         }
         
-        // Start periodic battery monitoring
-        // The SDK will automatically send battery updates via srBleDeviceBatteryLevel callback
-        print("NexRingService: Starting battery monitoring")
+        print("NexRingService: 🚀 Starting ULTRA-FAST battery monitoring with 50ms polling + instant callbacks")
         
-        // Request initial battery info
+        // Stop any existing timer
+        batteryMonitorTimer?.invalidate()
+        
+        // Get initial battery state immediately
         ringSDK.functionGetDeviceBattery()
         
-        // Start periodic battery monitoring every 30 seconds
-        Timer.scheduledTimer(withTimeInterval: 30.0, repeats: true) { _ in
+        // Start ULTRA-FAST periodic battery monitoring every 50ms for INSTANT response
+        // This complements the real-time srBleDeviceBatteryLevel callback
+        batteryMonitorTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+            guard let self = self, self.currentDevice != nil else { return }
+            
+            print("NexRingService: ⚡ Ultra-fast battery status request (50ms)")
             self.ringSDK.functionGetDeviceBattery()
         }
         
+        print("NexRingService: 🚀 ULTRA-FAST battery monitoring started - 50ms polling + instant callbacks for immediate charging detection")
         result(true)
     }
     
     private func stopBatteryMonitoring(result: @escaping FlutterResult) {
-        // Stop battery monitoring (timers will be invalidated automatically)
+        print("NexRingService: Stopping battery monitoring")
+        
+        batteryMonitorTimer?.invalidate()
+        batteryMonitorTimer = nil
+        
+        // Reset cached values
+        lastBatteryLevel = nil
+        lastChargingState = nil
+        
+        print("NexRingService: Battery monitoring stopped")
         result(true)
+    }
+    
+    // Automatically start ultra-fast battery monitoring after successful connection and binding
+    private func startAutomaticBatteryMonitoring() {
+        guard currentDevice != nil else { return }
+        
+        print("NexRingService: 🚀 Auto-starting ULTRA-AGGRESSIVE battery monitoring after successful connection and binding")
+        
+        startBatteryMonitoring { result in
+            switch result {
+            case is Bool:
+                if result as! Bool {
+                    print("NexRingService: 🚀 Automatic ULTRA-AGGRESSIVE battery monitoring started successfully")
+                } else {
+                    print("NexRingService: ❌ Failed to start automatic ULTRA-AGGRESSIVE battery monitoring")
+                }
+            case let error as FlutterError:
+                print("NexRingService: ❌ Failed to start automatic ULTRA-AGGRESSIVE battery monitoring: \(error.message ?? "Unknown error")")
+            default:
+                print("NexRingService: Unexpected result from ULTRA-AGGRESSIVE battery monitoring start")
+            }
+        }
     }
     
     // MARK: - Device Control Methods
@@ -648,8 +721,14 @@ import ObjectiveC
     
     // MARK: - Event Sink Helper
     private func sendEvent(_ event: [String: Any]) {
+        print("NexRingService: sendEvent called with: \(event)")
         DispatchQueue.main.async {
-            self.eventSink?(event)
+            if let eventSink = self.eventSink {
+                print("NexRingService: Sending event to Flutter: \(event)")
+                eventSink(event)
+            } else {
+                print("NexRingService: WARNING - eventSink is nil, cannot send event: \(event)")
+            }
         }
 }
 
@@ -778,6 +857,18 @@ extension NexRingService: SRBleDataProtocal {
         // Automatically request device info when device is ready
         ringSDK.functionGetDeviceInfo()
         
+        // Immediately request battery status for real-time charging state
+        ringSDK.functionGetDeviceBattery()
+        
+        // If device is already bound, start battery monitoring immediately
+        if service.isBinded {
+            print("NexRingService: Device is already bound, starting immediate ultra-fast battery monitoring")
+            // Start immediately instead of waiting 1 second
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                self.startAutomaticBatteryMonitoring()
+            }
+        }
+        
         sendEvent([
             "type": "connectionState",
             "state": "ready",
@@ -785,17 +876,7 @@ extension NexRingService: SRBleDataProtocal {
         ])
     }
     
-    @objc func srBleDeviceBatteryLevel(_ batteryLevel: UInt, isCharging: Bool) {
-        self.batteryLevel = Int(batteryLevel)
-        self.isCharging = isCharging
-        
-        sendEvent([
-            "type": "batteryUpdate",
-            "batteryLevel": self.batteryLevel,
-            "isCharging": self.isCharging,
-            "deviceId": currentDevice?.macAddress ?? ""
-        ])
-    }
+
     
     @objc func srBleDeviceInfo(_ devInfo: SRDeviceInfo!) {
         deviceInfo = devInfo
@@ -842,31 +923,84 @@ extension NexRingService: SRBleDataProtocal {
     // Required methods for SRBleDataProtocal
     @objc func srBleRealtimeSpo(_ spo: NSNumber!) {
         // Handle real-time SpO2 data
+        if let spo2Value = spo {
+            print("NexRingService: SpO2 reading: \(spo2Value)%")
+            
+            let eventData = [
+                "type": "spo2",
+                "spo2": spo2Value.intValue,
+                "timestamp": Date().timeIntervalSince1970 * 1000
+            ] as [String : Any]
+            
+            // Send SpO2 event to Flutter
+            sendEvent(eventData)
+            
+            // Stop the PPG measurement after getting a reading
+            ringSDK.functionOxygenOrHeartRate(REALTIME_MEASURE_TYPE(rawValue: 1)!, isOpen: false) // REALTIME_MEASURE_SPO = 0x01
+        }
     }
     
     @objc func srBleRealtimeHeartRate(_ hr: NSNumber!) {
         // Handle real-time heart rate data
+        print("NexRingService: Heart rate received: \(hr)")
+        
+        // Send heart rate data to Flutter
+        let eventData: [String: Any] = [
+            "type": "heartRate",
+            "heartRate": hr.doubleValue,
+            "timestamp": Date().timeIntervalSince1970 * 1000
+        ]
+        print("NexRingService: Sending heart rate event to Flutter: \(eventData)")
+        sendEvent(eventData)
+        
+        // Stop heart rate monitoring after receiving a few stable readings
+        // This prevents continuous monitoring
+        NexRingService.heartRateReadings += 1
+        
+        if NexRingService.heartRateReadings >= 1 {
+            // Stop heart rate monitoring after 1 reading
+            ringSDK.functionOxygenOrHeartRate(REALTIME_MEASURE_TYPE(rawValue: 0)!, isOpen: false)
+            print("NexRingService: Heart rate monitoring stopped after 1 reading")
+            NexRingService.heartRateReadings = 0 // Reset for next measurement
+        }
     }
     
     @objc func srBleRealtimeHrv(_ hrv: NSNumber!) {
         // Handle real-time HRV data
     }
     
-    @objc func srBleDeviceBatteryLevel(_ batteryLevel: NSNumber!, isCharging: Bool) {
-        // Handle real-time battery level and charging state updates
-        print("NexRingService: Battery update - Level: \(batteryLevel), Charging: \(isCharging)")
+    @objc func srBleDeviceBatteryLevel(_ batteryLevel: UInt, isCharging: Bool) {
+        // Handle INSTANT real-time battery level and charging state updates from device
+        let currentLevel = Int(batteryLevel)
+        let currentChargingState = isCharging
         
-        // Update local state
-        self.batteryLevel = batteryLevel.intValue
-        self.isCharging = isCharging
+        // Check if any values have changed
+        let levelChanged = lastBatteryLevel != currentLevel
+        let stateChanged = lastChargingState != currentChargingState
         
-        // Send battery update event to Flutter
-        sendEvent([
-            "type": "batteryUpdate",
-            "batteryLevel": batteryLevel.intValue,
-            "isCharging": isCharging,
-            "timestamp": Date().timeIntervalSince1970 * 1000
-        ])
+        if levelChanged || stateChanged {
+            print("NexRingService: ⚡ INSTANT CALLBACK - Battery state changed - Level: \(currentLevel) (was: \(lastBatteryLevel ?? -1)), Charging: \(currentChargingState) (was: \(lastChargingState ?? false))")
+            
+            // Update cached values immediately
+            lastBatteryLevel = currentLevel
+            lastChargingState = currentChargingState
+            
+            // Update local state
+            self.batteryLevel = currentLevel
+            self.isCharging = currentChargingState
+            
+            // Send INSTANT battery update event to Flutter
+            sendEvent([
+                "type": "batteryUpdate",
+                "batteryLevel": currentLevel,
+                "isCharging": currentChargingState,
+                "timestamp": Date().timeIntervalSince1970 * 1000,
+                "source": "instantCallback"
+            ])
+        } else {
+            // Even if values haven't changed, log for debugging
+            print("NexRingService: Battery callback received - Level: \(currentLevel), Charging: \(currentChargingState) (no change)")
+        }
     }
     
     @objc func srBleSN(_ sn: String!) {
@@ -892,6 +1026,12 @@ extension NexRingService: SRBleDataProtocal {
     @objc func srBleIsbinded(_ isBinded: Bool) {
         // Handle binding status
         self.isBound = isBinded
+        
+        // If device is bound and connected, start immediate ultra-fast battery monitoring
+        if isBinded && currentDevice != nil {
+            print("NexRingService: Device is bound, starting immediate ultra-fast battery monitoring")
+            startAutomaticBatteryMonitoring()
+        }
     }
     
     @objc func srBleOEMAuthResult(_ authSucceddful: Bool) {
@@ -930,6 +1070,7 @@ extension NexRingService: SRBleDataProtocal {
 extension NexRingService: FlutterStreamHandler {
     
     func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+        print("NexRingService: Event sink set up successfully")
         eventSink = events
         return nil
     }
@@ -1055,6 +1196,51 @@ extension NexRingService {
         // Store the result callback to be called when temperature data is received
         // We'll need to handle this in the temperature callback
         result(nil) // For now, return nil as the actual temperature will come via callback
+    }
+    
+    private func measureSpO2(result: @escaping FlutterResult) {
+        guard currentDevice != nil else {
+            result(FlutterError(code: "NO_DEVICE", message: "No device connected", details: nil))
+            return
+        }
+        
+        // Start PPG measurement for SpO2
+        ringSDK.functionOxygenOrHeartRate(REALTIME_MEASURE_TYPE(rawValue: 1)!, isOpen: true) // REALTIME_MEASURE_SPO = 0x01
+        
+        // The actual SpO2 data will come via the srBleRealtimeSpo callback
+        result(nil) // Return nil as the actual SpO2 will come via callback
+    }
+    
+    private func measureHeartRate(result: @escaping FlutterResult) {
+        guard currentDevice != nil else {
+            result(FlutterError(code: "NO_DEVICE", message: "No device connected", details: nil))
+            return
+        }
+        
+        // Start PPG measurement for heart rate only
+        ringSDK.functionOxygenOrHeartRate(REALTIME_MEASURE_TYPE(rawValue: 0)!, isOpen: true) // REALTIME_MEASURE_HR = 0x00
+        
+        // Set a timer to automatically stop heart rate monitoring after 30 seconds
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30.0) {
+            self.ringSDK.functionOxygenOrHeartRate(REALTIME_MEASURE_TYPE(rawValue: 0)!, isOpen: false)
+            print("NexRingService: Heart rate monitoring stopped automatically after 30 seconds")
+        }
+        
+        // The actual heart rate data will come via the srBleRealtimeHeartRate callback
+        result(nil) // Return nil as the actual heart rate will come via callback
+    }
+    
+    private func stopHeartRateMonitoring(result: @escaping FlutterResult) {
+        guard currentDevice != nil else {
+            result(FlutterError(code: "NO_DEVICE", message: "No device connected", details: nil))
+            return
+        }
+        
+        // Stop PPG measurement for heart rate
+        ringSDK.functionOxygenOrHeartRate(REALTIME_MEASURE_TYPE(rawValue: 0)!, isOpen: false) // REALTIME_MEASURE_HR = 0x00
+        print("NexRingService: Heart rate monitoring stopped manually")
+        
+        result(true)
     }
     
     private func startHealthMonitoring(result: @escaping FlutterResult) {

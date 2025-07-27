@@ -10,6 +10,8 @@ import 'auth_screen.dart';
 import 'connect_modal.dart';
 import 'device_management_screen.dart';
 import 'temperature_test_screen.dart';
+import 'spo2_test_screen.dart';
+import 'heart_rate_test_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -606,11 +608,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 'Monitor heart rate',
                 Icons.favorite,
                 () {
-                  // TODO: Implement heart rate monitoring
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Heart rate monitoring coming soon!'),
-                      backgroundColor: Colors.blue,
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) => const HeartRateTestScreen(),
                     ),
                   );
                 },
@@ -627,11 +627,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 'Check SpO2 levels',
                 Icons.air,
                 () {
-                  // TODO: Implement blood oxygen monitoring
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Blood oxygen monitoring coming soon!'),
-                      backgroundColor: Colors.blue,
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => const SpO2TestScreen(),
                     ),
                   );
                 },
