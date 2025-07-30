@@ -104,8 +104,8 @@ class _SpO2TestScreenState extends State<SpO2TestScreen> {
           healthProvider.setChargingStatus(isCharging);
         }
 
-        // Every 2 seconds, manually request fresh battery status as backup
-        if (timer.tick % 4 == 0) {
+        // Every 5 seconds, manually request fresh battery status as backup
+        if (timer.tick % 10 == 0) {
           print('SpO2TestScreen: Manually requesting fresh battery status');
           bluetoothProvider.requestBatteryStatus();
 
@@ -141,9 +141,9 @@ class _SpO2TestScreenState extends State<SpO2TestScreen> {
         // Update connection status
         healthProvider.setConnectionStatus(iosProvider.isConnected);
 
-        // Request fresh battery status every 2 seconds for faster charging state updates
-        if (timer.tick % 4 == 0) {
-          // Every 2 seconds (500ms * 4)
+        // Request fresh battery status every 5 seconds for faster charging state updates
+        if (timer.tick % 10 == 0) {
+          // Every 5 seconds (500ms * 10)
           iosProvider.requestBatteryStatus();
         }
       }

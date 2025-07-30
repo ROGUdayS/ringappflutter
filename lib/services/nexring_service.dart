@@ -557,7 +557,9 @@ class NexRingService {
     try {
       if (Platform.isIOS) {
         final result = await _channel.invokeMethod('requestBatteryStatus');
-        return result ?? false;
+        // iOS returns a Map with battery info, not a boolean
+        // We consider it successful if we get a result (even if it's a Map)
+        return result != null;
       }
       return false;
     } catch (e) {

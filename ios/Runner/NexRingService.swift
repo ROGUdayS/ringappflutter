@@ -44,9 +44,20 @@ import ObjectiveC
     private var batteryMonitorTimer: Timer?
     private var lastBatteryLevel: Int?
     private var lastChargingState: Bool?
+    private var lastBatteryRequestTime: Date = Date.distantPast
     
     // Heart rate monitoring counter
     private static var heartRateReadings: Int = 0
+    
+    // Measurement state flags to prevent multiple simultaneous calls
+    private var isGettingTemperature: Bool = false
+    private var isMeasuringSpO2: Bool = false
+    private var isMeasuringHeartRate: Bool = false
+    
+    // Stored callbacks for measurement results
+    private var temperatureResultCallback: FlutterResult?
+    private var spo2ResultCallback: FlutterResult?
+    private var heartRateResultCallback: FlutterResult?
 
     // MARK: - Initialization
     override init() {
@@ -181,6 +192,8 @@ import ObjectiveC
             stopHealthMonitoring(result: result)
         case "getDeviceCapabilities":
             getDeviceCapabilities(result: result)
+        case "resetMeasurementFlags":
+            resetMeasurementFlags(result: result)
         default:
             result(FlutterMethodNotImplemented)
         }
@@ -425,7 +438,24 @@ import ObjectiveC
             return
         }
         
+        // Rate limit battery requests to prevent race conditions
+        let now = Date()
+        let timeSinceLastRequest = now.timeIntervalSince(lastBatteryRequestTime)
+        
+        if timeSinceLastRequest < 5.0 {
+            print("NexRingService: Battery request rate limited (last request \(String(format: "%.1f", timeSinceLastRequest))s ago)")
+            // Return cached values without making a new request
+            let batteryInfo: [String: Any] = [
+                "batteryLevel": batteryLevel,
+                "isCharging": isCharging,
+                "timestamp": Date().timeIntervalSince1970
+            ]
+            result(batteryInfo)
+            return
+        }
+        
         print("NexRingService: Manually requesting battery status from device")
+        lastBatteryRequestTime = now
         
         // Request fresh battery information from device
         ringSDK.functionGetDeviceBattery()
@@ -528,16 +558,16 @@ import ObjectiveC
         // Get initial battery state immediately
         ringSDK.functionGetDeviceBattery()
         
-        // Start ULTRA-FAST periodic battery monitoring every 50ms for INSTANT response
+        // Start periodic battery monitoring every 2 seconds for regular updates
         // This complements the real-time srBleDeviceBatteryLevel callback
-        batteryMonitorTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+        batteryMonitorTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
             guard let self = self, self.currentDevice != nil else { return }
             
-            print("NexRingService: ⚡ Ultra-fast battery status request (50ms)")
+            // Silent battery status request (no logging to reduce spam)
             self.ringSDK.functionGetDeviceBattery()
         }
         
-        print("NexRingService: 🚀 ULTRA-FAST battery monitoring started - 50ms polling + instant callbacks for immediate charging detection")
+        print("NexRingService: Battery monitoring started - 2s polling")
         result(true)
     }
     
@@ -559,20 +589,20 @@ import ObjectiveC
     private func startAutomaticBatteryMonitoring() {
         guard currentDevice != nil else { return }
         
-        print("NexRingService: 🚀 Auto-starting ULTRA-AGGRESSIVE battery monitoring after successful connection and binding")
+        print("NexRingService: Auto-starting battery monitoring after connection")
         
         startBatteryMonitoring { result in
             switch result {
             case is Bool:
                 if result as! Bool {
-                    print("NexRingService: 🚀 Automatic ULTRA-AGGRESSIVE battery monitoring started successfully")
+                    print("NexRingService: Automatic battery monitoring started successfully")
                 } else {
-                    print("NexRingService: ❌ Failed to start automatic ULTRA-AGGRESSIVE battery monitoring")
+                    print("NexRingService: Failed to start automatic battery monitoring")
                 }
             case let error as FlutterError:
-                print("NexRingService: ❌ Failed to start automatic ULTRA-AGGRESSIVE battery monitoring: \(error.message ?? "Unknown error")")
+                print("NexRingService: Failed to start automatic battery monitoring: \(error.message ?? "Unknown error")")
             default:
-                print("NexRingService: Unexpected result from ULTRA-AGGRESSIVE battery monitoring start")
+                print("NexRingService: Unexpected result from battery monitoring start")
             }
         }
     }
@@ -923,6 +953,8 @@ extension NexRingService: SRBleDataProtocal {
     // Required methods for SRBleDataProtocal
     @objc func srBleRealtimeSpo(_ spo: NSNumber!) {
         // Handle real-time SpO2 data
+        print("NexRingService: srBleRealtimeSpo called with value: \(String(describing: spo))")
+        
         if let spo2Value = spo {
             print("NexRingService: SpO2 reading: \(spo2Value)%")
             
@@ -935,14 +967,31 @@ extension NexRingService: SRBleDataProtocal {
             // Send SpO2 event to Flutter
             sendEvent(eventData)
             
-            // Stop the PPG measurement after getting a reading
-            ringSDK.functionOxygenOrHeartRate(REALTIME_MEASURE_TYPE(rawValue: 1)!, isOpen: false) // REALTIME_MEASURE_SPO = 0x01
+            // Handle the result callback if we have one
+            if isMeasuringSpO2 {
+                print("NexRingService: Calling SpO2 result callback with value: \(spo2Value.intValue)")
+                
+                // Stop the PPG measurement IMMEDIATELY before calling callback
+                ringSDK.functionOxygenOrHeartRate(REALTIME_MEASURE_TYPE(rawValue: 1)!, isOpen: false) // REALTIME_MEASURE_SPO = 0x01
+                print("NexRingService: SpO2 monitoring stopped after measurement")
+                
+                spo2ResultCallback?(spo2Value.intValue)
+                spo2ResultCallback = nil
+                isMeasuringSpO2 = false
+                print("NexRingService: ===== SPO2 MEASUREMENT END =====")
+            } else {
+                print("NexRingService: SpO2 received but no callback stored (spontaneous reading)")
+                // Stop the PPG measurement for spontaneous readings too
+                ringSDK.functionOxygenOrHeartRate(REALTIME_MEASURE_TYPE(rawValue: 1)!, isOpen: false)
+            }
+        } else {
+            print("NexRingService: SpO2 callback received but value is nil")
         }
     }
     
     @objc func srBleRealtimeHeartRate(_ hr: NSNumber!) {
         // Handle real-time heart rate data
-        print("NexRingService: Heart rate received: \(hr)")
+        print("NexRingService: Heart rate received: \(hr.doubleValue) - isMeasuringHeartRate: \(isMeasuringHeartRate)")
         
         // Send heart rate data to Flutter
         let eventData: [String: Any] = [
@@ -953,15 +1002,21 @@ extension NexRingService: SRBleDataProtocal {
         print("NexRingService: Sending heart rate event to Flutter: \(eventData)")
         sendEvent(eventData)
         
-        // Stop heart rate monitoring after receiving a few stable readings
-        // This prevents continuous monitoring
-        NexRingService.heartRateReadings += 1
-        
-        if NexRingService.heartRateReadings >= 1 {
-            // Stop heart rate monitoring after 1 reading
+        // Handle the result callback if we have one (for single measurement requests)
+        if isMeasuringHeartRate && heartRateResultCallback != nil {
+            print("NexRingService: Single measurement callback - stopping monitoring and calling result with value: \(hr.intValue)")
+            
+            // Stop heart rate monitoring IMMEDIATELY before calling callback
             ringSDK.functionOxygenOrHeartRate(REALTIME_MEASURE_TYPE(rawValue: 0)!, isOpen: false)
-            print("NexRingService: Heart rate monitoring stopped after 1 reading")
-            NexRingService.heartRateReadings = 0 // Reset for next measurement
+            print("NexRingService: Heart rate monitoring stopped after single measurement")
+            
+            heartRateResultCallback?(hr.intValue)
+            heartRateResultCallback = nil
+            isMeasuringHeartRate = false
+            print("NexRingService: ===== HEART RATE MEASUREMENT END =====")
+        } else {
+            print("NexRingService: Heart rate received - continuous monitoring or no callback stored")
+            // For continuous monitoring, don't stop the measurement
         }
     }
     
@@ -1011,12 +1066,23 @@ extension NexRingService: SRBleDataProtocal {
         // Handle real-time temperature data
         print("NexRingService: Temperature received: \(temperature)")
         
-        // Send temperature data to Flutter
+        // Send temperature data to Flutter via event channel
         sendEvent([
             "type": "temperature",
             "temperature": temperature.doubleValue,
             "timestamp": Date().timeIntervalSince1970 * 1000
         ])
+        
+        // Handle the result callback if we have one
+        if isGettingTemperature {
+            print("NexRingService: Calling temperature result callback with value: \(temperature.doubleValue)")
+            temperatureResultCallback?(temperature.doubleValue)
+            temperatureResultCallback = nil
+            isGettingTemperature = false
+            print("NexRingService: ===== TEMPERATURE MEASUREMENT END =====")
+        } else {
+            print("NexRingService: Temperature received but no callback stored (spontaneous reading)")
+        }
     }
     
     @objc func srBleHistoryDataProgress(_ percent: Float, isComplete: Bool) {
@@ -1185,49 +1251,147 @@ extension NexRingService: CBCentralManagerDelegate {
 extension NexRingService {
     
     private func getFingerTemperature(result: @escaping FlutterResult) {
+        print("NexRingService: ===== TEMPERATURE MEASUREMENT START =====")
+        print("NexRingService: Current state - isGettingTemperature: \(isGettingTemperature)")
+        
+        // Prevent multiple simultaneous calls
+        if isGettingTemperature {
+            print("NexRingService: Temperature measurement already in progress")
+            result(FlutterError(code: "ALREADY_MEASURING", message: "Temperature measurement already in progress", details: nil))
+            return
+        }
+        
+        // Check if any other measurement is in progress
+        if isMeasuringSpO2 || isMeasuringHeartRate {
+            print("NexRingService: Another measurement in progress - SpO2: \(isMeasuringSpO2), HeartRate: \(isMeasuringHeartRate)")
+            result(FlutterError(code: "OTHER_MEASUREMENT", message: "Another measurement is in progress", details: nil))
+            return
+        }
+        
         guard currentDevice != nil else {
+            print("NexRingService: ERROR - No device connected")
             result(FlutterError(code: "NO_DEVICE", message: "No device connected", details: nil))
             return
         }
         
-        // Call the SDK method to get finger temperature
-        ringSDK.functionGetTemperatureOnce()
+        print("NexRingService: Setting isGettingTemperature = true")
+        isGettingTemperature = true
         
-        // Store the result callback to be called when temperature data is received
-        // We'll need to handle this in the temperature callback
-        result(nil) // For now, return nil as the actual temperature will come via callback
+        // Store the result callback
+        temperatureResultCallback = result
+        
+        // Set a timeout to reset the flag if the measurement takes too long
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12.0) {
+            if self.isGettingTemperature {
+                print("NexRingService: Temperature measurement timed out, resetting flag")
+                self.isGettingTemperature = false
+                self.temperatureResultCallback?(FlutterError(code: "TIMEOUT", message: "Temperature measurement timed out", details: nil))
+                self.temperatureResultCallback = nil
+            }
+        }
+        
+        print("NexRingService: Calling functionGetTemperatureOnce()...")
+        ringSDK.functionGetTemperatureOnce()
+        print("NexRingService: Temperature measurement initiated, waiting for callback...")
     }
     
     private func measureSpO2(result: @escaping FlutterResult) {
+        print("NexRingService: ===== SPO2 MEASUREMENT START =====")
+        print("NexRingService: Current state - isMeasuringSpO2: \(isMeasuringSpO2)")
+        
+        // Prevent multiple simultaneous calls
+        if isMeasuringSpO2 {
+            print("NexRingService: SpO2 measurement already in progress")
+            result(FlutterError(code: "ALREADY_MEASURING", message: "SpO2 measurement already in progress", details: nil))
+            return
+        }
+        
+        // Check if any other measurement is in progress
+        if isGettingTemperature || isMeasuringHeartRate {
+            print("NexRingService: Another measurement in progress - Temperature: \(isGettingTemperature), HeartRate: \(isMeasuringHeartRate)")
+            result(FlutterError(code: "OTHER_MEASUREMENT", message: "Another measurement is in progress", details: nil))
+            return
+        }
+        
         guard currentDevice != nil else {
+            print("NexRingService: ERROR - No device connected")
             result(FlutterError(code: "NO_DEVICE", message: "No device connected", details: nil))
             return
         }
         
-        // Start PPG measurement for SpO2
-        ringSDK.functionOxygenOrHeartRate(REALTIME_MEASURE_TYPE(rawValue: 1)!, isOpen: true) // REALTIME_MEASURE_SPO = 0x01
+        print("NexRingService: Setting isMeasuringSpO2 = true")
+        isMeasuringSpO2 = true
         
-        // The actual SpO2 data will come via the srBleRealtimeSpo callback
-        result(nil) // Return nil as the actual SpO2 will come via callback
+        // Store the result callback
+        spo2ResultCallback = result
+        
+        // Set a timeout to reset the flag if the measurement takes too long
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20.0) { // Increased timeout for SpO2
+            if self.isMeasuringSpO2 {
+                print("NexRingService: SpO2 measurement timed out, resetting flag")
+                self.isMeasuringSpO2 = false
+                self.spo2ResultCallback?(FlutterError(code: "TIMEOUT", message: "SpO2 measurement timed out", details: nil))
+                self.spo2ResultCallback = nil
+                
+                // Stop any ongoing measurement
+                self.ringSDK.functionOxygenOrHeartRate(REALTIME_MEASURE_TYPE(rawValue: 1)!, isOpen: false)
+            }
+        }
+        
+        print("NexRingService: Calling functionOxygenOrHeartRate for SpO2...")
+        ringSDK.functionOxygenOrHeartRate(REALTIME_MEASURE_TYPE(rawValue: 1)!, isOpen: true) // REALTIME_MEASURE_SPO = 0x01
+        print("NexRingService: SpO2 measurement initiated, waiting for callback...")
     }
     
     private func measureHeartRate(result: @escaping FlutterResult) {
+        print("NexRingService: ===== HEART RATE MEASUREMENT START =====")
+        print("NexRingService: Current state - isMeasuringHeartRate: \(isMeasuringHeartRate)")
+        
+        // Prevent multiple simultaneous calls
+        if isMeasuringHeartRate {
+            print("NexRingService: Heart rate measurement already in progress")
+            result(FlutterError(code: "ALREADY_MEASURING", message: "Heart rate measurement already in progress", details: nil))
+            return
+        }
+        
+        // Check if any other measurement is in progress
+        if isGettingTemperature || isMeasuringSpO2 {
+            print("NexRingService: Another measurement in progress - Temperature: \(isGettingTemperature), SpO2: \(isMeasuringSpO2)")
+            result(FlutterError(code: "OTHER_MEASUREMENT", message: "Another measurement is in progress", details: nil))
+            return
+        }
+        
         guard currentDevice != nil else {
+            print("NexRingService: ERROR - No device connected")
             result(FlutterError(code: "NO_DEVICE", message: "No device connected", details: nil))
             return
         }
         
-        // Start PPG measurement for heart rate only
-        ringSDK.functionOxygenOrHeartRate(REALTIME_MEASURE_TYPE(rawValue: 0)!, isOpen: true) // REALTIME_MEASURE_HR = 0x00
+        print("NexRingService: Setting isMeasuringHeartRate = true")
+        isMeasuringHeartRate = true
         
-        // Set a timer to automatically stop heart rate monitoring after 30 seconds
-        DispatchQueue.main.asyncAfter(deadline: .now() + 30.0) {
-            self.ringSDK.functionOxygenOrHeartRate(REALTIME_MEASURE_TYPE(rawValue: 0)!, isOpen: false)
-            print("NexRingService: Heart rate monitoring stopped automatically after 30 seconds")
+        // Store the result callback
+        heartRateResultCallback = result
+        
+        // Set a timeout to reset the flag if the measurement takes too long
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30.0) { // Increased timeout to 30 seconds
+            if self.isMeasuringHeartRate && self.heartRateResultCallback != nil {
+                print("NexRingService: Heart rate measurement timed out after 30s, resetting flag")
+                self.isMeasuringHeartRate = false
+                self.heartRateResultCallback?(FlutterError(code: "TIMEOUT", message: "Heart rate measurement timed out", details: nil))
+                self.heartRateResultCallback = nil
+                
+                // Stop any ongoing measurement
+                self.ringSDK.functionOxygenOrHeartRate(REALTIME_MEASURE_TYPE(rawValue: 0)!, isOpen: false)
+                print("NexRingService: Heart rate monitoring stopped due to timeout")
+            } else if !self.isMeasuringHeartRate {
+                print("NexRingService: Heart rate timeout triggered but measurement already completed")
+            }
         }
         
-        // The actual heart rate data will come via the srBleRealtimeHeartRate callback
-        result(nil) // Return nil as the actual heart rate will come via callback
+        print("NexRingService: Calling functionOxygenOrHeartRate for heart rate...")
+        ringSDK.functionOxygenOrHeartRate(REALTIME_MEASURE_TYPE(rawValue: 0)!, isOpen: true) // REALTIME_MEASURE_HR = 0x00
+        print("NexRingService: Heart rate measurement initiated, waiting for callback...")
     }
     
     private func stopHeartRateMonitoring(result: @escaping FlutterResult) {
@@ -1282,5 +1446,19 @@ extension NexRingService {
         ]
         
         result(capabilities)
+    }
+    
+    private func resetMeasurementFlags(result: @escaping FlutterResult) {
+        print("NexRingService: Resetting all measurement flags")
+        isGettingTemperature = false
+        isMeasuringSpO2 = false
+        isMeasuringHeartRate = false
+        
+        // Clear any stored callbacks
+        temperatureResultCallback = nil
+        spo2ResultCallback = nil
+        heartRateResultCallback = nil
+        
+        result(true)
     }
 } 

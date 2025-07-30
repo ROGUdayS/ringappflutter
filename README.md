@@ -494,7 +494,7 @@ adb usb
 If you’re often switching networks or rebooting, you may need to reconnect using the IP again:
 
 ```bash
-adb connect <your_device_ip>192.168.1.6
+adb connect <your_device_ip>
 ```
 
 ---

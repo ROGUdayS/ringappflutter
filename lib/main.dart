@@ -8,12 +8,16 @@ import 'providers/ios_connection_provider.dart';
 import 'providers/health_provider.dart';
 import 'screens/splash_screen.dart';
 import 'screens/dashboard_screen.dart';
+import 'services/local_storage_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   // Initialize Firebase
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+
+  // Initialize local storage service
+  await LocalStorageService().initialize();
 
   runApp(const MyApp());
 }
@@ -67,6 +71,17 @@ class AuthWrapper extends StatelessWidget {
         }
 
         if (authProvider.isAuthenticated) {
+          // Set the current user in health provider
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            final healthProvider = Provider.of<HealthProvider>(
+              context,
+              listen: false,
+            );
+            final userId = authProvider.currentUserId;
+            if (userId != null) {
+              healthProvider.setCurrentUser(userId);
+            }
+          });
           return const DashboardScreen();
         }
 

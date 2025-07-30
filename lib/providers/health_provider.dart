@@ -1,9 +1,15 @@
 import 'package:flutter/foundation.dart';
 import '../services/health_service.dart';
+import '../services/local_storage_service.dart';
+import '../models/health_data.dart';
 import 'ios_connection_provider.dart';
 
 class HealthProvider extends ChangeNotifier {
   final HealthService _healthService = HealthService();
+  final LocalStorageService _storageService = LocalStorageService();
+
+  // Current user ID
+  String? _currentUserId;
 
   // Temperature data
   double? _latestTemperature;
@@ -54,9 +60,51 @@ class HealthProvider extends ChangeNotifier {
 
   void initialize() {
     _updateConnectionStatus();
-    _loadTemperatureHistory();
-    _loadSpO2History();
-    _loadHeartRateHistory();
+  }
+
+  /// Set the current user ID and load their data
+  Future<void> setCurrentUser(String userId) async {
+    _currentUserId = userId;
+    await _loadUserData();
+  }
+
+  /// Load all data for the current user
+  Future<void> _loadUserData() async {
+    if (_currentUserId == null) return;
+
+    await _loadTemperatureHistory();
+    await _loadSpO2History();
+    await _loadHeartRateHistory();
+    await _loadLatestReadings();
+  }
+
+  /// Load latest readings for the current user
+  Future<void> _loadLatestReadings() async {
+    if (_currentUserId == null) return;
+
+    final latestReadings = await _storageService.getLatestReadings(
+      _currentUserId!,
+    );
+
+    if (latestReadings['temperature'] != null) {
+      final temp = latestReadings['temperature'] as TemperatureReading;
+      _latestTemperature = temp.temperature;
+      _temperatureTimestamp = temp.timestamp;
+    }
+
+    if (latestReadings['spo2'] != null) {
+      final spo2 = latestReadings['spo2'] as SpO2Reading;
+      _latestSpO2 = spo2.spo2;
+      _spo2Timestamp = spo2.timestamp;
+    }
+
+    if (latestReadings['heartRate'] != null) {
+      final hr = latestReadings['heartRate'] as HeartRateReading;
+      _latestHeartRate = hr.heartRate;
+      _heartRateTimestamp = hr.timestamp;
+    }
+
+    notifyListeners();
   }
 
   void _updateConnectionStatus() {
@@ -73,25 +121,34 @@ class HealthProvider extends ChangeNotifier {
       return;
     }
 
-    setState(() {
-      _isMeasuringTemperature = true;
-    });
+    print('HealthProvider: Starting temperature measurement...');
+    _isMeasuringTemperature = true;
+    notifyListeners();
 
     try {
-      final temperature = await _healthService.getFingerTemperature();
+      final temperature = await _healthService.getFingerTemperature().timeout(
+        const Duration(seconds: 15),
+        onTimeout: () {
+          print(
+            'HealthProvider: Temperature measurement timed out after 15 seconds',
+          );
+          return null;
+        },
+      );
 
-      if (temperature != null) {
+      if (temperature != null && _currentUserId != null) {
         _latestTemperature = temperature;
         _temperatureTimestamp = DateTime.now();
 
-        // Add to history
-        _temperatureHistory.insert(
-          0,
-          TemperatureReading(
-            temperature: temperature,
-            timestamp: _temperatureTimestamp!,
-          ),
+        // Create new reading with user ID
+        final reading = TemperatureReading(
+          temperature: temperature,
+          timestamp: _temperatureTimestamp!,
+          userId: _currentUserId!,
         );
+
+        // Add to history
+        _temperatureHistory.insert(0, reading);
 
         // Keep only last 10 readings
         if (_temperatureHistory.length > 10) {
@@ -99,16 +156,33 @@ class HealthProvider extends ChangeNotifier {
         }
 
         // Save to local storage
-        _saveTemperatureHistory();
+        await _storageService.saveTemperatureReading(reading);
 
         print('HealthProvider: Temperature measured: ${temperature}°C');
+
+        // Notify listeners immediately after updating the temperature
+        notifyListeners();
+      } else {
+        print(
+          'HealthProvider: Temperature measurement returned null or no user ID',
+        );
+        // Notify listeners even when measurement fails to clear loading state
+        notifyListeners();
       }
     } catch (e) {
       print('HealthProvider: Error measuring temperature: $e');
+      // Check if it's an "already measuring" error and don't show it as an error
+      if (e.toString().contains('ALREADY_MEASURING')) {
+        print(
+          'HealthProvider: Measurement already in progress, ignoring duplicate call',
+        );
+      }
     } finally {
-      setState(() {
-        _isMeasuringTemperature = false;
-      });
+      print(
+        'HealthProvider: Temperature measurement completed, clearing loading state',
+      );
+      _isMeasuringTemperature = false;
+      notifyListeners();
     }
   }
 
@@ -119,22 +193,37 @@ class HealthProvider extends ChangeNotifier {
       return;
     }
 
-    setState(() {
-      _isMeasuringSpO2 = true;
-    });
+    // Check if user ID is available
+    if (_currentUserId == null) {
+      print('HealthProvider: Cannot measure SpO2 - no user ID available');
+      return;
+    }
+
+    _isMeasuringSpO2 = true;
+    notifyListeners();
 
     try {
-      final spo2 = await _healthService.measureSpO2();
+      final spo2 = await _healthService.measureSpO2().timeout(
+        const Duration(seconds: 20),
+        onTimeout: () {
+          print('HealthProvider: SpO2 measurement timed out after 20 seconds');
+          return null;
+        },
+      );
 
       if (spo2 != null) {
         _latestSpO2 = spo2;
         _spo2Timestamp = DateTime.now();
 
-        // Add to history
-        _spo2History.insert(
-          0,
-          SpO2Reading(spo2: spo2, timestamp: _spo2Timestamp!),
+        // Create new reading with user ID
+        final reading = SpO2Reading(
+          spo2: spo2,
+          timestamp: _spo2Timestamp!,
+          userId: _currentUserId!,
         );
+
+        // Add to history
+        _spo2History.insert(0, reading);
 
         // Keep only last 10 readings
         if (_spo2History.length > 10) {
@@ -142,16 +231,28 @@ class HealthProvider extends ChangeNotifier {
         }
 
         // Save to local storage
-        _saveSpO2History();
+        await _storageService.saveSpO2Reading(reading);
 
         print('HealthProvider: SpO2 measured: $spo2%');
+
+        // Notify listeners immediately after updating the SpO2
+        notifyListeners();
+      } else {
+        print('HealthProvider: SpO2 measurement returned null');
+        // Notify listeners even when measurement fails to clear loading state
+        notifyListeners();
       }
     } catch (e) {
       print('HealthProvider: Error measuring SpO2: $e');
+      // Check if it's an "already measuring" error and don't show it as an error
+      if (e.toString().contains('ALREADY_MEASURING')) {
+        print(
+          'HealthProvider: SpO2 measurement already in progress, ignoring duplicate call',
+        );
+      }
     } finally {
-      setState(() {
-        _isMeasuringSpO2 = false;
-      });
+      _isMeasuringSpO2 = false;
+      notifyListeners();
     }
   }
 
@@ -166,16 +267,23 @@ class HealthProvider extends ChangeNotifier {
   }
 
   /// Update temperature from iOS connection provider event
-  void updateTemperatureFromEvent(double temperature, DateTime timestamp) {
+  Future<void> updateTemperatureFromEvent(
+    double temperature,
+    DateTime timestamp,
+  ) async {
     _latestTemperature = temperature;
     _temperatureTimestamp = timestamp;
     _isMeasuringTemperature = false; // Stop measuring state
 
-    // Add to history
-    _temperatureHistory.insert(
-      0,
-      TemperatureReading(temperature: temperature, timestamp: timestamp),
+    // Create new reading with user ID
+    final reading = TemperatureReading(
+      temperature: temperature,
+      timestamp: timestamp,
+      userId: _currentUserId!,
     );
+
+    // Add to history
+    _temperatureHistory.insert(0, reading);
 
     // Keep only last 10 readings
     if (_temperatureHistory.length > 10) {
@@ -183,20 +291,27 @@ class HealthProvider extends ChangeNotifier {
     }
 
     // Save to local storage
-    _saveTemperatureHistory();
+    await _storageService.saveTemperatureReading(reading);
 
     print('HealthProvider: Temperature updated from event: ${temperature}°C');
     notifyListeners();
   }
 
   /// Update SpO2 from iOS connection provider event
-  void updateSpO2FromEvent(int spo2, DateTime timestamp) {
+  Future<void> updateSpO2FromEvent(int spo2, DateTime timestamp) async {
     _latestSpO2 = spo2;
     _spo2Timestamp = timestamp;
     _isMeasuringSpO2 = false; // Stop measuring state
 
+    // Create new reading with user ID
+    final reading = SpO2Reading(
+      spo2: spo2,
+      timestamp: timestamp,
+      userId: _currentUserId!,
+    );
+
     // Add to history
-    _spo2History.insert(0, SpO2Reading(spo2: spo2, timestamp: timestamp));
+    _spo2History.insert(0, reading);
 
     // Keep only last 10 readings
     if (_spo2History.length > 10) {
@@ -249,25 +364,39 @@ class HealthProvider extends ChangeNotifier {
       return;
     }
 
-    setState(() {
-      _isMeasuringHeartRate = true;
-    });
+    // Check if user ID is available
+    if (_currentUserId == null) {
+      print('HealthProvider: Cannot measure heart rate - no user ID available');
+      return;
+    }
+
+    _isMeasuringHeartRate = true;
+    notifyListeners();
 
     try {
-      final heartRate = await _healthService.measureHeartRate();
+      final heartRate = await _healthService.measureHeartRate().timeout(
+        const Duration(seconds: 20),
+        onTimeout: () {
+          print(
+            'HealthProvider: Heart rate measurement timed out after 20 seconds',
+          );
+          return null;
+        },
+      );
 
       if (heartRate != null) {
         _latestHeartRate = heartRate;
         _heartRateTimestamp = DateTime.now();
 
-        // Add to history
-        _heartRateHistory.insert(
-          0,
-          HeartRateReading(
-            heartRate: heartRate,
-            timestamp: _heartRateTimestamp!,
-          ),
+        // Create new reading with user ID
+        final reading = HeartRateReading(
+          heartRate: heartRate,
+          timestamp: _heartRateTimestamp!,
+          userId: _currentUserId!,
         );
+
+        // Add to history
+        _heartRateHistory.insert(0, reading);
 
         // Keep only last 10 readings
         if (_heartRateHistory.length > 10) {
@@ -275,16 +404,28 @@ class HealthProvider extends ChangeNotifier {
         }
 
         // Save to local storage
-        _saveHeartRateHistory();
+        await _storageService.saveHeartRateReading(reading);
 
         print('HealthProvider: Heart rate measured: ${heartRate} BPM');
+
+        // Notify listeners immediately after updating the heart rate
+        notifyListeners();
+      } else {
+        print('HealthProvider: Heart rate measurement returned null');
+        // Notify listeners even when measurement fails to clear loading state
+        notifyListeners();
       }
     } catch (e) {
       print('HealthProvider: Error measuring heart rate: $e');
+      // Check if it's an "already measuring" error and don't show it as an error
+      if (e.toString().contains('ALREADY_MEASURING')) {
+        print(
+          'HealthProvider: Heart rate measurement already in progress, ignoring duplicate call',
+        );
+      }
     } finally {
-      setState(() {
-        _isMeasuringHeartRate = false;
-      });
+      _isMeasuringHeartRate = false;
+      notifyListeners();
     }
   }
 
@@ -307,15 +448,22 @@ class HealthProvider extends ChangeNotifier {
   }
 
   /// Update heart rate from event (for iOS real-time updates)
-  void updateHeartRateFromEvent(int heartRate, DateTime timestamp) {
+  Future<void> updateHeartRateFromEvent(
+    int heartRate,
+    DateTime timestamp,
+  ) async {
     _latestHeartRate = heartRate;
     _heartRateTimestamp = timestamp;
 
-    // Add to history
-    _heartRateHistory.insert(
-      0,
-      HeartRateReading(heartRate: heartRate, timestamp: timestamp),
+    // Create new reading with user ID
+    final reading = HeartRateReading(
+      heartRate: heartRate,
+      timestamp: timestamp,
+      userId: _currentUserId!,
     );
+
+    // Add to history
+    _heartRateHistory.insert(0, reading);
 
     // Keep only last 10 readings
     if (_heartRateHistory.length > 10) {
@@ -373,40 +521,88 @@ class HealthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _loadTemperatureHistory() {
-    // Load temperature history from local storage
-    // This will be implemented when we add local storage
-    _temperatureHistory = [];
-    notifyListeners();
+  Future<void> _loadTemperatureHistory() async {
+    if (_currentUserId == null) return;
+
+    try {
+      _temperatureHistory = await _storageService.getTemperatureReadings(
+        _currentUserId!,
+        limit: 50,
+      );
+      notifyListeners();
+    } catch (e) {
+      print('HealthProvider: Error loading temperature history: $e');
+      _temperatureHistory = [];
+      notifyListeners();
+    }
   }
 
-  void _loadSpO2History() {
-    // Load SpO2 history from local storage
-    // This will be implemented when we add local storage
-    _spo2History = [];
-    notifyListeners();
+  Future<void> _loadSpO2History() async {
+    if (_currentUserId == null) return;
+
+    try {
+      _spo2History = await _storageService.getSpO2Readings(
+        _currentUserId!,
+        limit: 50,
+      );
+      notifyListeners();
+    } catch (e) {
+      print('HealthProvider: Error loading SpO2 history: $e');
+      _spo2History = [];
+      notifyListeners();
+    }
   }
 
-  void _loadHeartRateHistory() {
-    // Load heart rate history from local storage
-    // This will be implemented when we add local storage
-    _heartRateHistory = [];
-    notifyListeners();
+  Future<void> _loadHeartRateHistory() async {
+    if (_currentUserId == null) return;
+
+    try {
+      _heartRateHistory = await _storageService.getHeartRateReadings(
+        _currentUserId!,
+        limit: 50,
+      );
+      notifyListeners();
+    } catch (e) {
+      print('HealthProvider: Error loading heart rate history: $e');
+      _heartRateHistory = [];
+      notifyListeners();
+    }
   }
 
-  void _saveTemperatureHistory() {
-    // Save temperature history to local storage
-    // This will be implemented when we add local storage
+  Future<void> _saveTemperatureHistory() async {
+    if (_currentUserId == null) return;
+
+    try {
+      for (final reading in _temperatureHistory) {
+        await _storageService.saveTemperatureReading(reading);
+      }
+    } catch (e) {
+      print('HealthProvider: Error saving temperature history: $e');
+    }
   }
 
-  void _saveSpO2History() {
-    // Save SpO2 history to local storage
-    // This will be implemented when we add local storage
+  Future<void> _saveSpO2History() async {
+    if (_currentUserId == null) return;
+
+    try {
+      for (final reading in _spo2History) {
+        await _storageService.saveSpO2Reading(reading);
+      }
+    } catch (e) {
+      print('HealthProvider: Error saving SpO2 history: $e');
+    }
   }
 
-  void _saveHeartRateHistory() {
-    // Save heart rate history to local storage
-    // This will be implemented when we add local storage
+  Future<void> _saveHeartRateHistory() async {
+    if (_currentUserId == null) return;
+
+    try {
+      for (final reading in _heartRateHistory) {
+        await _storageService.saveHeartRateReading(reading);
+      }
+    } catch (e) {
+      print('HealthProvider: Error saving heart rate history: $e');
+    }
   }
 
   void setState(VoidCallback fn) {
@@ -414,21 +610,49 @@ class HealthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  void clearTemperatureHistory() {
+  Future<void> clearTemperatureHistory() async {
+    if (_currentUserId != null) {
+      await _storageService.clearUserData(_currentUserId!);
+    }
     _temperatureHistory.clear();
-    _saveTemperatureHistory();
     notifyListeners();
   }
 
-  void clearSpO2History() {
+  Future<void> clearSpO2History() async {
+    if (_currentUserId != null) {
+      await _storageService.clearUserData(_currentUserId!);
+    }
     _spo2History.clear();
-    _saveSpO2History();
     notifyListeners();
   }
 
-  void clearHeartRateHistory() {
+  Future<void> clearHeartRateHistory() async {
+    if (_currentUserId != null) {
+      await _storageService.clearUserData(_currentUserId!);
+    }
     _heartRateHistory.clear();
-    _saveHeartRateHistory();
+    notifyListeners();
+  }
+
+  /// Clear all health data for the current user
+  Future<void> clearAllHealthData() async {
+    if (_currentUserId != null) {
+      await _storageService.clearUserData(_currentUserId!);
+    }
+
+    // Clear all in-memory data
+    _temperatureHistory.clear();
+    _spo2History.clear();
+    _heartRateHistory.clear();
+
+    // Reset latest readings
+    _latestTemperature = null;
+    _temperatureTimestamp = null;
+    _latestSpO2 = null;
+    _spo2Timestamp = null;
+    _latestHeartRate = null;
+    _heartRateTimestamp = null;
+
     notifyListeners();
   }
 
@@ -442,7 +666,11 @@ class HealthProvider extends ChangeNotifier {
   /// Check if health measurements are allowed
   /// Returns true if device is connected, not charging, and not currently measuring
   bool canPerformHealthMeasurement() {
-    return _isConnected && !_isCharging && !_isMeasuringHeartRate;
+    return _isConnected &&
+        !_isCharging &&
+        !_isMeasuringHeartRate &&
+        !_isMeasuringTemperature &&
+        !_isMeasuringSpO2;
   }
 
   /// Get the reason why health measurements are not allowed
@@ -455,62 +683,5 @@ class HealthProvider extends ChangeNotifier {
       return 'Device is charging';
     }
     return null;
-  }
-}
-
-class TemperatureReading {
-  final double temperature;
-  final DateTime timestamp;
-
-  TemperatureReading({required this.temperature, required this.timestamp});
-
-  Map<String, dynamic> toJson() {
-    return {
-      'temperature': temperature,
-      'timestamp': timestamp.toIso8601String(),
-    };
-  }
-
-  factory TemperatureReading.fromJson(Map<String, dynamic> json) {
-    return TemperatureReading(
-      temperature: json['temperature'] as double,
-      timestamp: DateTime.parse(json['timestamp'] as String),
-    );
-  }
-}
-
-class SpO2Reading {
-  final int spo2;
-  final DateTime timestamp;
-
-  SpO2Reading({required this.spo2, required this.timestamp});
-
-  Map<String, dynamic> toJson() {
-    return {'spo2': spo2, 'timestamp': timestamp.toIso8601String()};
-  }
-
-  factory SpO2Reading.fromJson(Map<String, dynamic> json) {
-    return SpO2Reading(
-      spo2: json['spo2'] as int,
-      timestamp: DateTime.parse(json['timestamp'] as String),
-    );
-  }
-}
-
-class HeartRateReading {
-  final int heartRate;
-  final DateTime timestamp;
-
-  HeartRateReading({required this.heartRate, required this.timestamp});
-
-  Map<String, dynamic> toJson() {
-    return {'heartRate': heartRate, 'timestamp': timestamp.toIso8601String()};
-  }
-
-  factory HeartRateReading.fromJson(Map<String, dynamic> json) {
-    return HeartRateReading(
-      heartRate: json['heartRate'] as int,
-      timestamp: DateTime.parse(json['timestamp'] as String),
-    );
   }
 }
