@@ -1607,7 +1607,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
     }
 
     private fun startBatteryMonitoring(result: Result) {
-        println("BluetoothPlugin: Starting ULTRA-FAST battery monitoring - 50ms polling for INSTANT charging detection")
+        println("BluetoothPlugin: Starting battery monitoring - 5 second polling for reasonable updates")
         try {
             if (isMonitoringBattery) {
                 println("BluetoothPlugin: Battery monitoring already active")
@@ -1623,7 +1623,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             
             isMonitoringBattery = true
             
-            // ULTRA-AGGRESSIVE polling every 250ms for instant charging state detection
+            // Reasonable polling every 5 seconds to reduce device activity
             fastBatteryMonitorHandler = Handler(Looper.getMainLooper())
             fastBatteryMonitorRunnable = object : Runnable {
                 override fun run() {
@@ -1643,14 +1643,14 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                                         val voltageChanged = lastVoltage != currentVoltage
                                         
                                         if (levelChanged || stateChanged || voltageChanged) {
-                                            println("BluetoothPlugin: INSTANT BATTERY UPDATE - Level: $currentLevel (was: $lastBatteryLevel), State: $currentState (was: $lastBatteryState), Voltage: $currentVoltage (was: $lastVoltage)")
+                                            println("BluetoothPlugin: Battery update - Level: $currentLevel (was: $lastBatteryLevel), State: $currentState (was: $lastBatteryState), Voltage: $currentVoltage (was: $lastVoltage)")
                                             
                                             // Update cached values
                                             lastBatteryLevel = currentLevel
                                             lastBatteryState = currentState
                                             lastVoltage = currentVoltage
                                             
-                                            // Send immediate update
+                                            // Send update
                                             val batteryData = mapOf(
                                                 "type" to "batteryUpdate",
                                                 "deviceId" to connectedDevice,
@@ -1659,7 +1659,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                                                 "voltage" to currentVoltage,
                                                 "isCharging" to (currentState == 1),
                                                 "timestamp" to System.currentTimeMillis(),
-                                                "source" to "ultraAggressivePolling"
+                                                "source" to "periodicPolling"
                                             )
                                             
                                             mainHandler.post {
@@ -1670,12 +1670,12 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                                 }
                             }
                         } catch (e: Exception) {
-                            println("BluetoothPlugin: Error in ultra-aggressive battery monitoring: ${e.message}")
+                            println("BluetoothPlugin: Error in battery monitoring: ${e.message}")
                         }
                         
-                        // Schedule next ultra-fast check every 50ms for INSTANT response
+                        // Schedule next check every 5 seconds for reasonable updates
                         if (isMonitoringBattery) {
-                            fastBatteryMonitorHandler?.postDelayed(this, 50)
+                            fastBatteryMonitorHandler?.postDelayed(this, 5000)
                         }
                     }
                 }
@@ -1718,16 +1718,16 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             // Start ultra-fast monitoring immediately
             fastBatteryMonitorHandler?.post(fastBatteryMonitorRunnable!!)
             
-            println("BluetoothPlugin: ULTRA-FAST battery monitoring started - 50ms polling for INSTANT charging detection")
+            println("BluetoothPlugin: Battery monitoring started - 5 second polling for reasonable updates")
             result.success(true)
         } catch (e: Exception) {
-            println("BluetoothPlugin: Error starting ultra-aggressive battery monitoring: ${e.message}")
+            println("BluetoothPlugin: Error starting battery monitoring: ${e.message}")
             result.error("BATTERY_MONITOR_ERROR", "Failed to start battery monitoring", e.message)
         }
     }
     
     private fun stopBatteryMonitoring(result: Result) {
-        println("BluetoothPlugin: Stopping ultra-fast battery monitoring")
+        println("BluetoothPlugin: Stopping battery monitoring")
         try {
             isMonitoringBattery = false
             
@@ -1743,7 +1743,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             lastBatteryState = null
             lastVoltage = null
             
-            println("BluetoothPlugin: Ultra-fast battery monitoring stopped")
+            println("BluetoothPlugin: Battery monitoring stopped")
             result.success(true)
         } catch (e: Exception) {
             println("BluetoothPlugin: Error stopping battery monitoring: ${e.message}")
@@ -1758,10 +1758,10 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
     // Automatically start battery monitoring after successful connection and binding
     private fun startAutomaticBatteryMonitoring() {
         if (connectedDevice != null && !isMonitoringBattery) {
-            println("BluetoothPlugin: Auto-starting ULTRA-AGGRESSIVE battery monitoring after successful connection and binding")
+            println("BluetoothPlugin: Auto-starting battery monitoring after successful connection and binding")
             startBatteryMonitoring(object : Result {
                 override fun success(result: Any?) {
-                    println("BluetoothPlugin: Automatic ultra-aggressive battery monitoring started successfully")
+                    println("BluetoothPlugin: Automatic battery monitoring started successfully")
                 }
                 override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
                     println("BluetoothPlugin: Failed to start automatic battery monitoring: $errorMessage")

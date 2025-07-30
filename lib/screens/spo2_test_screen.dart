@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../providers/health_provider.dart';
 import '../providers/bluetooth_provider.dart';
 import '../providers/ios_connection_provider.dart';
+import '../widgets/health_chart_widget.dart';
 import 'dart:io';
 import 'dart:async';
 
@@ -94,25 +95,13 @@ class _SpO2TestScreenState extends State<SpO2TestScreen> {
 
         // Force update charging status from Bluetooth provider
         final isCharging = bluetoothProvider.isCharging;
-        print(
-          'SpO2TestScreen: Timer check - bluetoothProvider.isCharging: $isCharging, healthProvider.isCharging: ${healthProvider.isCharging}',
-        );
         if (healthProvider.isCharging != isCharging) {
-          print(
-            'SpO2TestScreen: Timer forced charging status update to: $isCharging',
-          );
+          print('SpO2TestScreen: Charging status updated to: $isCharging');
           healthProvider.setChargingStatus(isCharging);
         }
 
-        // Every 5 seconds, manually request fresh battery status as backup
-        if (timer.tick % 10 == 0) {
-          print('SpO2TestScreen: Manually requesting fresh battery status');
-          bluetoothProvider.requestBatteryStatus();
-
-          // Also refresh device info to get latest battery state
-          print('SpO2TestScreen: Refreshing device info');
-          bluetoothProvider.refreshConnectedDeviceInfo();
-        }
+        // Battery monitoring is now handled by native code every 5 seconds
+        // No need for manual requests that spam the logs
       }
     });
   }
@@ -141,11 +130,8 @@ class _SpO2TestScreenState extends State<SpO2TestScreen> {
         // Update connection status
         healthProvider.setConnectionStatus(iosProvider.isConnected);
 
-        // Request fresh battery status every 5 seconds for faster charging state updates
-        if (timer.tick % 10 == 0) {
-          // Every 5 seconds (500ms * 10)
-          iosProvider.requestBatteryStatus();
-        }
+        // iOS battery monitoring is now handled by native code
+        // No need for manual requests
       }
     });
   }
@@ -367,42 +353,14 @@ class _SpO2TestScreenState extends State<SpO2TestScreen> {
   }
 
   Widget _buildTodaysReadings(HealthProvider healthProvider) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text(
-          "Today's Readings",
-          style: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.bold,
-            color: Colors.white,
-          ),
-        ),
-        const SizedBox(height: 12),
-        Container(
-          height: 120,
-          decoration: BoxDecoration(
-            color: const Color(0xFF2C2C3E),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Center(
-            child: Text(
-              'No readings today',
-              style: const TextStyle(color: Colors.white70, fontSize: 14),
-            ),
-          ),
-        ),
-        const SizedBox(height: 8),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: const [
-            Text('6AM', style: TextStyle(color: Colors.white70, fontSize: 12)),
-            Text('12PM', style: TextStyle(color: Colors.white70, fontSize: 12)),
-            Text('6PM', style: TextStyle(color: Colors.white70, fontSize: 12)),
-            Text('Now', style: TextStyle(color: Colors.white70, fontSize: 12)),
-          ],
-        ),
-      ],
+    return HealthChartWidget(
+      data: healthProvider.spo2History,
+      title: "",
+      unit: '%',
+      lineColor: const Color(0xFF4ECDC4),
+      minValue: 80,
+      maxValue: 100,
+      formatTimestamp: _formatTimestamp,
     );
   }
 
