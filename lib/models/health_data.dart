@@ -195,3 +195,70 @@ class UserHealthProfile {
     );
   }
 }
+
+/// User profile with personal information
+class UserProfile {
+  final String userId;
+  final int? age;
+  final String? gender;
+  final double? weight; // in kg
+  final double? height; // in cm
+  final String? photoPath; // path to profile photo
+  final DateTime? lastUpdated;
+
+  UserProfile({
+    required this.userId,
+    this.age,
+    this.gender,
+    this.weight,
+    this.height,
+    this.photoPath,
+    this.lastUpdated,
+  });
+
+  Map<String, dynamic> toJson() {
+    return {
+      'userId': userId,
+      'age': age,
+      'gender': gender,
+      'weight': weight,
+      'height': height,
+      'photoPath': photoPath,
+      'lastUpdated': lastUpdated?.toIso8601String(),
+    };
+  }
+
+  factory UserProfile.fromJson(Map<String, dynamic> json) {
+    return UserProfile(
+      userId: json['userId'] as String,
+      age: json['age'] as int?,
+      gender: json['gender'] as String?,
+      weight: json['weight'] as double?,
+      height: json['height'] as double?,
+      photoPath: json['photoPath'] as String?,
+      lastUpdated: json['lastUpdated'] != null
+          ? DateTime.parse(json['lastUpdated'] as String)
+          : null,
+    );
+  }
+
+  UserProfile copyWith({
+    String? userId,
+    int? age,
+    String? gender,
+    double? weight,
+    double? height,
+    String? photoPath,
+    DateTime? lastUpdated,
+  }) {
+    return UserProfile(
+      userId: userId ?? this.userId,
+      age: age ?? this.age,
+      gender: gender ?? this.gender,
+      weight: weight ?? this.weight,
+      height: height ?? this.height,
+      photoPath: photoPath ?? this.photoPath,
+      lastUpdated: lastUpdated ?? this.lastUpdated,
+    );
+  }
+}

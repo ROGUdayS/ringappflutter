@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart' as path;
+import 'package:path_provider/path_provider.dart';
 import '../models/health_data.dart';
 
 class LocalStorageService {
@@ -12,6 +13,7 @@ class LocalStorageService {
 
   // SharedPreferences keys
   static const String _userProfileKey = 'user_health_profile';
+  static const String _userPersonalProfileKey = 'user_personal_profile';
   static const String _lastSyncKey = 'last_sync_time';
   static const String _deviceIdKey = 'device_id';
 
@@ -541,5 +543,115 @@ class LocalStorageService {
   /// Close database connection
   Future<void> close() async {
     await _database?.close();
+  }
+
+  // UserProfile storage methods
+  /// Save user personal profile to SharedPreferences
+  Future<void> saveUserPersonalProfile(UserProfile profile) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _userPersonalProfileKey,
+      jsonEncode(profile.toJson()),
+    );
+  }
+
+  /// Get user personal profile from SharedPreferences
+  Future<UserProfile?> getUserPersonalProfile(String userId) async {
+    final prefs = await SharedPreferences.getInstance();
+    final profileJson = prefs.getString(_userPersonalProfileKey);
+
+    if (profileJson != null) {
+      final profileData = jsonDecode(profileJson) as Map<String, dynamic>;
+      final profile = UserProfile.fromJson(profileData);
+
+      // Only return if it matches the requested user
+      if (profile.userId == userId) {
+        return profile;
+      }
+    }
+
+    return null;
+  }
+
+  /// Update user personal profile
+  Future<void> updateUserPersonalProfile(UserProfile profile) async {
+    await saveUserPersonalProfile(profile);
+  }
+
+  /// Clear user personal profile
+  Future<void> clearUserPersonalProfile(String userId) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_userPersonalProfileKey);
+  }
+
+  // Photo storage methods
+  /// Save profile photo to app documents directory
+  Future<String?> saveProfilePhoto(File photoFile, String userId) async {
+    try {
+      print(
+        'LocalStorageService: Starting to save profile photo for user: $userId',
+      );
+      final appDir = await getApplicationDocumentsDirectory();
+      final photosDir = Directory('${appDir.path}/profile_photos');
+
+      print('LocalStorageService: App directory: ${appDir.path}');
+      print('LocalStorageService: Photos directory: ${photosDir.path}');
+
+      // Create photos directory if it doesn't exist
+      if (!await photosDir.exists()) {
+        print('LocalStorageService: Creating photos directory');
+        await photosDir.create(recursive: true);
+      }
+
+      // Generate unique filename
+      final timestamp = DateTime.now().millisecondsSinceEpoch;
+      final fileName = 'profile_photo_${userId}_$timestamp.jpg';
+      final savedPhotoPath = '${photosDir.path}/$fileName';
+
+      print('LocalStorageService: Saving photo to: $savedPhotoPath');
+
+      // Copy the photo to app documents directory
+      await photoFile.copy(savedPhotoPath);
+
+      print('LocalStorageService: Photo saved successfully');
+      return savedPhotoPath;
+    } catch (e) {
+      print('LocalStorageService: Error saving profile photo: $e');
+      return null;
+    }
+  }
+
+  /// Get profile photo file from saved path
+  Future<File?> getProfilePhoto(String photoPath) async {
+    try {
+      print('LocalStorageService: Getting profile photo from: $photoPath');
+      final file = File(photoPath);
+      if (await file.exists()) {
+        print('LocalStorageService: Photo file exists');
+        return file;
+      } else {
+        print('LocalStorageService: Photo file does not exist');
+        return null;
+      }
+    } catch (e) {
+      print('LocalStorageService: Error getting profile photo: $e');
+      return null;
+    }
+  }
+
+  /// Delete profile photo file
+  Future<void> deleteProfilePhoto(String photoPath) async {
+    try {
+      print('LocalStorageService: Deleting profile photo: $photoPath');
+      final file = File(photoPath);
+      if (await file.exists()) {
+        await file.delete();
+        print('LocalStorageService: Photo deleted successfully');
+      } else {
+        print('LocalStorageService: Photo file does not exist for deletion');
+      }
+    } catch (e) {
+      print('LocalStorageService: Error deleting profile photo: $e');
+    }
   }
 }

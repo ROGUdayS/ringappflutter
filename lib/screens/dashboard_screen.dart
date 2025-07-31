@@ -14,6 +14,7 @@ import 'temperature_test_screen.dart';
 import 'spo2_test_screen.dart';
 import 'heart_rate_test_screen.dart';
 import 'health_history_screen.dart';
+import 'user_profile_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -803,7 +804,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
       child: Column(
         children: [
-          _buildSettingsItem('Profile', Icons.person, () {}),
+          _buildSettingsItem('Profile', Icons.person, () {
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (context) => const UserProfileScreen(),
+              ),
+            );
+          }),
           _buildSettingsItem('Notifications', Icons.notifications, () {}),
           _buildSettingsItem('Privacy', Icons.security, () {}),
           _buildSettingsItem('Help & Support', Icons.help, () {}),

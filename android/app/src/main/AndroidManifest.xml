@@ -31,6 +31,14 @@
     <uses-permission
         android:name="android.permission.WAKE_LOCK" />
     
+    <!-- Camera and storage permissions for profile photos -->
+    <uses-permission
+        android:name="android.permission.CAMERA" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+    
     <application
         android:label="LinkHealth"
         android:name="${applicationName}"

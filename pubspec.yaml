@@ -64,6 +64,12 @@ dependencies:
   # Charts
   fl_chart: ^0.69.0
 
+  # Image picker for profile photos
+  image_picker: ^1.0.7
+
+  # Path provider for file storage
+  path_provider: ^2.1.2
+
   bluetooth_plugin:
     path: ./bluetooth_plugin
 
