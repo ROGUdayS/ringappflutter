@@ -353,14 +353,18 @@ class _SpO2TestScreenState extends State<SpO2TestScreen> {
   }
 
   Widget _buildTodaysReadings(HealthProvider healthProvider) {
-    return HealthChartWidget(
-      data: healthProvider.spo2History,
-      title: "",
-      unit: '%',
-      lineColor: const Color(0xFF4ECDC4),
-      minValue: 80,
-      maxValue: 100,
-      formatTimestamp: _formatTimestamp,
+    return Consumer<HealthProvider>(
+      builder: (context, healthProvider, child) {
+        return HealthChartWidget(
+          data: healthProvider.spo2History,
+          title: "",
+          unit: '%',
+          lineColor: const Color(0xFF4ECDC4),
+          minValue: 80,
+          maxValue: 100,
+          formatTimestamp: _formatTimestamp,
+        );
+      },
     );
   }
 

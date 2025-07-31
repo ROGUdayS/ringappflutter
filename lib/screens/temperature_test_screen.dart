@@ -361,14 +361,18 @@ class _TemperatureTestScreenState extends State<TemperatureTestScreen> {
   }
 
   Widget _buildTodaysReadings(HealthProvider healthProvider) {
-    return HealthChartWidget(
-      data: healthProvider.temperatureHistory,
-      title: "",
-      unit: '°C',
-      lineColor: const Color(0xFF4ECDC4),
-      minValue: 30,
-      maxValue: 45,
-      formatTimestamp: _formatTimestamp,
+    return Consumer<HealthProvider>(
+      builder: (context, healthProvider, child) {
+        return HealthChartWidget(
+          data: healthProvider.temperatureHistory,
+          title: "",
+          unit: '°C',
+          lineColor: const Color(0xFF4ECDC4),
+          minValue: 30,
+          maxValue: 45,
+          formatTimestamp: _formatTimestamp,
+        );
+      },
     );
   }
 

@@ -49,16 +49,33 @@ class _HealthChartWidgetState extends State<HealthChartWidget> {
   @override
   void didUpdateWidget(HealthChartWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.data != widget.data) {
-      _updateChartData();
-    }
+    // Always update chart data when widget updates (including when data changes)
+    _updateChartData();
   }
 
   void _updateChartData() {
     final now = DateTime.now();
     final filteredData = _filterDataByTimeRange(now);
-    _chartData = _convertToChartData(filteredData);
-    setState(() {});
+    final newChartData = _convertToChartData(filteredData);
+
+    // Only update if data actually changed
+    if (_hasDataChanged(newChartData)) {
+      _chartData = newChartData;
+      setState(() {});
+    }
+  }
+
+  bool _hasDataChanged(List<FlSpot> newData) {
+    if (_chartData.length != newData.length) return true;
+
+    // Check if any data points have changed
+    for (int i = 0; i < _chartData.length && i < newData.length; i++) {
+      if (_chartData[i].x != newData[i].x || _chartData[i].y != newData[i].y) {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   List<dynamic> _filterDataByTimeRange(DateTime now) {

@@ -361,14 +361,18 @@ class _HeartRateTestScreenState extends State<HeartRateTestScreen> {
   }
 
   Widget _buildTodaysReadings(HealthProvider healthProvider) {
-    return HealthChartWidget(
-      data: healthProvider.heartRateHistory,
-      title: "",
-      unit: ' BPM',
-      lineColor: const Color(0xFF4ECDC4),
-      minValue: 40,
-      maxValue: 200,
-      formatTimestamp: _formatTimestamp,
+    return Consumer<HealthProvider>(
+      builder: (context, healthProvider, child) {
+        return HealthChartWidget(
+          data: healthProvider.heartRateHistory,
+          title: "",
+          unit: ' BPM',
+          lineColor: const Color(0xFF4ECDC4),
+          minValue: 40,
+          maxValue: 200,
+          formatTimestamp: _formatTimestamp,
+        );
+      },
     );
   }
 

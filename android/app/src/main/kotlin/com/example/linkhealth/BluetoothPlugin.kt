@@ -2109,6 +2109,29 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                 println("BluetoothPlugin: takePPGReadings(false) called successfully for SpO2")
             } catch (e: Exception) {
                 println("BluetoothPlugin: Error calling takePPGReadings(false): ${e.message}")
+                
+                // Clean up any PPG readings that might have started despite the error
+                try {
+                    println("BluetoothPlugin: Cleaning up PPG readings after error...")
+                    repeat(3) { attempt ->
+                        if (healthApi.isTakingPPGReadings()) {
+                            healthApi.cancelTakePPGReadings()
+                            println("BluetoothPlugin: PPG cleanup attempt ${attempt + 1}")
+                            Thread.sleep(100)
+                        }
+                    }
+                    healthApi.setOnPGReadingsListener(null)
+                    println("BluetoothPlugin: PPG listener cleared after error")
+                } catch (cleanupError: Exception) {
+                    println("BluetoothPlugin: Error during PPG cleanup: ${cleanupError.message}")
+                }
+                
+                // Cancel timeout
+                spo2TimeoutRunnable?.let { runnable ->
+                    mainHandler.removeCallbacks(runnable)
+                    spo2TimeoutRunnable = null
+                }
+                
                 result.error("SPO2_ERROR", "Failed to start PPG readings: ${e.message}", null)
                 isMeasuringSpO2 = false
                 pendingSpO2Result = null
@@ -2119,6 +2142,29 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             
         } catch (e: Exception) {
             println("BluetoothPlugin: Error measuring SpO2: ${e.message}")
+            
+            // Clean up any PPG readings that might be running
+            try {
+                val healthApi = NexRingManager.get().healthApi()
+                repeat(3) { attempt ->
+                    if (healthApi.isTakingPPGReadings()) {
+                        healthApi.cancelTakePPGReadings()
+                        println("BluetoothPlugin: SpO2 error cleanup - PPG cancel attempt ${attempt + 1}")
+                        Thread.sleep(100)
+                    }
+                }
+                healthApi.setOnPGReadingsListener(null)
+                println("BluetoothPlugin: PPG listener cleared after SpO2 error")
+            } catch (cleanupError: Exception) {
+                println("BluetoothPlugin: Error during SpO2 error cleanup: ${cleanupError.message}")
+            }
+            
+            // Cancel timeout
+            spo2TimeoutRunnable?.let { runnable ->
+                mainHandler.removeCallbacks(runnable)
+                spo2TimeoutRunnable = null
+            }
+            
             result.error("SPO2_ERROR", "Failed to measure SpO2", e.message)
             isMeasuringSpO2 = false
             pendingSpO2Result = null
@@ -2216,6 +2262,29 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                 println("BluetoothPlugin: takePPGReadings(true) called successfully for heart rate")
             } catch (e: Exception) {
                 println("BluetoothPlugin: Error calling takePPGReadings(true): ${e.message}")
+                
+                // Clean up any PPG readings that might have started despite the error
+                try {
+                    println("BluetoothPlugin: Cleaning up PPG readings after error...")
+                    repeat(3) { attempt ->
+                        if (healthApi.isTakingPPGReadings()) {
+                            healthApi.cancelTakePPGReadings()
+                            println("BluetoothPlugin: PPG cleanup attempt ${attempt + 1}")
+                            Thread.sleep(100)
+                        }
+                    }
+                    healthApi.setOnPGReadingsListener(null)
+                    println("BluetoothPlugin: PPG listener cleared after error")
+                } catch (cleanupError: Exception) {
+                    println("BluetoothPlugin: Error during PPG cleanup: ${cleanupError.message}")
+                }
+                
+                // Cancel timeout
+                heartRateTimeoutRunnable?.let { runnable ->
+                    mainHandler.removeCallbacks(runnable)
+                    heartRateTimeoutRunnable = null
+                }
+                
                 result.error("HEART_RATE_ERROR", "Failed to start PPG readings: ${e.message}", null)
                 isMeasuringHeartRate = false
                 pendingHeartRateResult = null
@@ -2226,6 +2295,29 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             
         } catch (e: Exception) {
             println("BluetoothPlugin: Error measuring heart rate: ${e.message}")
+            
+            // Clean up any PPG readings that might be running
+            try {
+                val healthApi = NexRingManager.get().healthApi()
+                repeat(3) { attempt ->
+                    if (healthApi.isTakingPPGReadings()) {
+                        healthApi.cancelTakePPGReadings()
+                        println("BluetoothPlugin: Heart rate error cleanup - PPG cancel attempt ${attempt + 1}")
+                        Thread.sleep(100)
+                    }
+                }
+                healthApi.setOnPGReadingsListener(null)
+                println("BluetoothPlugin: PPG listener cleared after heart rate error")
+            } catch (cleanupError: Exception) {
+                println("BluetoothPlugin: Error during heart rate error cleanup: ${cleanupError.message}")
+            }
+            
+            // Cancel timeout
+            heartRateTimeoutRunnable?.let { runnable ->
+                mainHandler.removeCallbacks(runnable)
+                heartRateTimeoutRunnable = null
+            }
+            
             result.error("HEART_RATE_ERROR", "Failed to measure heart rate", e.message)
             isMeasuringHeartRate = false
             pendingHeartRateResult = null
@@ -2367,11 +2459,45 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
     private fun resetMeasurementFlags(result: Result) {
         try {
             println("BluetoothPlugin: Resetting measurement flags")
+            
+            // First, force stop any ongoing PPG readings
+            try {
+                val healthApi = NexRingManager.get().healthApi()
+                if (healthApi.isTakingPPGReadings()) {
+                    println("BluetoothPlugin: Force stopping PPG readings during reset...")
+                    repeat(5) { attempt ->
+                        healthApi.cancelTakePPGReadings()
+                        println("BluetoothPlugin: Reset - PPG cancel attempt ${attempt + 1}")
+                        Thread.sleep(100)
+                    }
+                    healthApi.setOnPGReadingsListener(null)
+                    println("BluetoothPlugin: PPG readings force stopped and listener cleared")
+                }
+            } catch (e: Exception) {
+                println("BluetoothPlugin: Error force stopping PPG readings: ${e.message}")
+            }
+            
+            // Cancel any pending timeouts
+            spo2TimeoutRunnable?.let { runnable ->
+                mainHandler.removeCallbacks(runnable)
+                spo2TimeoutRunnable = null
+                println("BluetoothPlugin: SpO2 timeout cancelled during reset")
+            }
+            
+            heartRateTimeoutRunnable?.let { runnable ->
+                mainHandler.removeCallbacks(runnable)
+                heartRateTimeoutRunnable = null
+                println("BluetoothPlugin: Heart rate timeout cancelled during reset")
+            }
+            
+            // Clear all flags and results
             isGettingTemperature = false
             isMeasuringSpO2 = false
             isMeasuringHeartRate = false
             pendingSpO2Result = null
             pendingHeartRateResult = null
+            
+            println("BluetoothPlugin: All measurement flags, results, and PPG readings cleared")
             result.success(true)
         } catch (e: Exception) {
             println("BluetoothPlugin: Error resetting measurement flags: ${e.message}")
