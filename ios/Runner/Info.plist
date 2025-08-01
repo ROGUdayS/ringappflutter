@@ -67,5 +67,9 @@
 	<string>This app uses Bluetooth to connect to NexRing devices for health monitoring and data synchronization.</string>
 	<key>NSBluetoothSupportsPeripheralUsageDescription</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>This app uses the camera to capture profile photos for user identification.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>This app accesses the photo library to select profile photos for user identification.</string>
 </dict>
 </plist>

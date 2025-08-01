@@ -60,7 +60,15 @@ class HealthService {
   Future<double?> _getFingerTemperatureIOS() async {
     try {
       // Call the iOS native method to get finger temperature
-      final result = await _channel.invokeMethod('getFingerTemperature');
+      final result = await _channel
+          .invokeMethod('getFingerTemperature')
+          .timeout(
+            const Duration(seconds: 10),
+            onTimeout: () {
+              print('HealthService: iOS temperature measurement timed out');
+              return null;
+            },
+          );
 
       if (result != null && result is double) {
         return result;
@@ -71,6 +79,20 @@ class HealthService {
       return null;
     } catch (e) {
       print('HealthService: iOS temperature error: $e');
+      // If we get an "already measuring" error, try to reset the flags
+      if (e.toString().contains('ALREADY_MEASURING')) {
+        print(
+          'HealthService: Attempting to reset measurement flags due to ALREADY_MEASURING error',
+        );
+        try {
+          await _channel.invokeMethod('resetMeasurementFlags');
+          print('HealthService: Measurement flags reset successfully');
+        } catch (resetError) {
+          print(
+            'HealthService: Failed to reset measurement flags: $resetError',
+          );
+        }
+      }
       return null;
     }
   }
@@ -79,7 +101,15 @@ class HealthService {
   Future<int?> _measureSpO2iOS() async {
     try {
       // Call the iOS native method to measure SpO2
-      final result = await _channel.invokeMethod('measureSpO2');
+      final result = await _channel
+          .invokeMethod('measureSpO2')
+          .timeout(
+            const Duration(seconds: 15),
+            onTimeout: () {
+              print('HealthService: iOS SpO2 measurement timed out');
+              return null;
+            },
+          );
 
       if (result != null && result is int) {
         return result;
@@ -90,18 +120,39 @@ class HealthService {
       return null;
     } catch (e) {
       print('HealthService: iOS SpO2 error: $e');
+      // If we get an "already measuring" error, try to reset the flags
+      if (e.toString().contains('ALREADY_MEASURING')) {
+        print(
+          'HealthService: Attempting to reset measurement flags due to ALREADY_MEASURING error',
+        );
+        try {
+          await _channel.invokeMethod('resetMeasurementFlags');
+          print('HealthService: Measurement flags reset successfully');
+        } catch (resetError) {
+          print(
+            'HealthService: Failed to reset measurement flags: $resetError',
+          );
+        }
+      }
       return null;
     }
   }
 
   /// Get finger temperature on Android using Android SDK
   Future<double?> _getFingerTemperatureAndroid() async {
+    // For Android, we need to use the bluetooth_service channel
+    const MethodChannel bluetoothChannel = MethodChannel('bluetooth_service');
+
     try {
-      // For Android, we need to use the bluetooth_service channel
-      const MethodChannel bluetoothChannel = MethodChannel('bluetooth_service');
-      final result = await bluetoothChannel.invokeMethod(
-        'getFingerTemperature',
-      );
+      final result = await bluetoothChannel
+          .invokeMethod('getFingerTemperature')
+          .timeout(
+            const Duration(seconds: 10),
+            onTimeout: () {
+              print('HealthService: Android temperature measurement timed out');
+              return null;
+            },
+          );
 
       if (result != null && result is double) {
         return result;
@@ -112,6 +163,20 @@ class HealthService {
       return null;
     } catch (e) {
       print('HealthService: Android temperature error: $e');
+      // If we get an "already measuring" error, try to reset the flags
+      if (e.toString().contains('ALREADY_MEASURING')) {
+        print(
+          'HealthService: Attempting to reset measurement flags due to ALREADY_MEASURING error',
+        );
+        try {
+          await bluetoothChannel.invokeMethod('resetMeasurementFlags');
+          print('HealthService: Measurement flags reset successfully');
+        } catch (resetError) {
+          print(
+            'HealthService: Failed to reset measurement flags: $resetError',
+          );
+        }
+      }
       return null;
     }
   }
@@ -121,7 +186,15 @@ class HealthService {
     try {
       // For Android, we need to use the bluetooth_service channel
       const MethodChannel bluetoothChannel = MethodChannel('bluetooth_service');
-      final result = await bluetoothChannel.invokeMethod('measureSpO2');
+      final result = await bluetoothChannel
+          .invokeMethod('measureSpO2')
+          .timeout(
+            const Duration(seconds: 15),
+            onTimeout: () {
+              print('HealthService: Android SpO2 measurement timed out');
+              return null;
+            },
+          );
 
       if (result != null && result is int) {
         return result;
@@ -140,7 +213,17 @@ class HealthService {
   Future<int?> _measureHeartRateiOS() async {
     try {
       // Call the iOS native method to measure heart rate
-      final result = await _channel.invokeMethod('measureHeartRate');
+      final result = await _channel
+          .invokeMethod('measureHeartRate')
+          .timeout(
+            const Duration(
+              seconds: 25,
+            ), // Increased to 25s to be less than iOS 30s timeout
+            onTimeout: () {
+              print('HealthService: iOS heart rate measurement timed out');
+              return null;
+            },
+          );
 
       if (result != null && result is int) {
         return result;
@@ -151,6 +234,20 @@ class HealthService {
       return null;
     } catch (e) {
       print('HealthService: iOS heart rate error: $e');
+      // If we get an "already measuring" error, try to reset the flags
+      if (e.toString().contains('ALREADY_MEASURING')) {
+        print(
+          'HealthService: Attempting to reset measurement flags due to ALREADY_MEASURING error',
+        );
+        try {
+          await _channel.invokeMethod('resetMeasurementFlags');
+          print('HealthService: Measurement flags reset successfully');
+        } catch (resetError) {
+          print(
+            'HealthService: Failed to reset measurement flags: $resetError',
+          );
+        }
+      }
       return null;
     }
   }
@@ -160,7 +257,15 @@ class HealthService {
     try {
       // For Android, we need to use the bluetooth_service channel
       const MethodChannel bluetoothChannel = MethodChannel('bluetooth_service');
-      final result = await bluetoothChannel.invokeMethod('measureHeartRate');
+      final result = await bluetoothChannel
+          .invokeMethod('measureHeartRate')
+          .timeout(
+            const Duration(seconds: 15),
+            onTimeout: () {
+              print('HealthService: Android heart rate measurement timed out');
+              return null;
+            },
+          );
 
       if (result != null && result is int) {
         return result;

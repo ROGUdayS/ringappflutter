@@ -5,6 +5,7 @@ import 'dart:io';
 import '../providers/auth_provider.dart';
 import '../providers/bluetooth_provider.dart';
 import '../providers/ios_connection_provider.dart';
+import '../providers/health_provider.dart';
 
 import 'auth_screen.dart';
 import 'connect_modal.dart';
@@ -12,6 +13,8 @@ import 'device_management_screen.dart';
 import 'temperature_test_screen.dart';
 import 'spo2_test_screen.dart';
 import 'heart_rate_test_screen.dart';
+import 'health_history_screen.dart';
+import 'user_profile_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -801,11 +804,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
       child: Column(
         children: [
-          _buildSettingsItem('Profile', Icons.person, () {}),
+          _buildSettingsItem('Profile', Icons.person, () {
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (context) => const UserProfileScreen(),
+              ),
+            );
+          }),
           _buildSettingsItem('Notifications', Icons.notifications, () {}),
           _buildSettingsItem('Privacy', Icons.security, () {}),
           _buildSettingsItem('Help & Support', Icons.help, () {}),
+          _buildSettingsItem('Health History', Icons.history, () {
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (context) => const HealthHistoryScreen(),
+              ),
+            );
+          }),
           _buildSettingsItem('About', Icons.info, () {}),
+          _buildClearDataItem(),
           _buildSettingsItem('Device Management', Icons.bluetooth, () {
             Navigator.of(context).push(
               MaterialPageRoute(
@@ -857,6 +874,48 @@ class _DashboardScreenState extends State<DashboardScreen> {
         size: 16,
       ),
       onTap: onTap,
+    );
+  }
+
+  Widget _buildClearDataItem() {
+    return Consumer<HealthProvider>(
+      builder: (context, healthProvider, child) {
+        final hasData =
+            healthProvider.temperatureHistory.isNotEmpty ||
+            healthProvider.spo2History.isNotEmpty ||
+            healthProvider.heartRateHistory.isNotEmpty;
+
+        return ListTile(
+          leading: Icon(
+            Icons.delete_forever,
+            color: hasData ? Colors.red : Colors.grey,
+          ),
+          title: Text(
+            'Clear Data',
+            style: TextStyle(
+              color: hasData ? Colors.white : Colors.grey,
+              fontSize: 16,
+            ),
+          ),
+          subtitle: hasData
+              ? const Text(
+                  'Tap to delete all health data',
+                  style: TextStyle(color: Colors.red, fontSize: 12),
+                )
+              : const Text(
+                  'No data to clear',
+                  style: TextStyle(color: Colors.grey, fontSize: 12),
+                ),
+          trailing: hasData
+              ? const Icon(Icons.arrow_forward_ios, color: Colors.red, size: 16)
+              : const Icon(
+                  Icons.arrow_forward_ios,
+                  color: Colors.grey,
+                  size: 16,
+                ),
+          onTap: hasData ? () => _showClearDataDialog() : null,
+        );
+      },
     );
   }
 
@@ -962,6 +1021,103 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ],
       ),
     );
+  }
+
+  void _showClearDataDialog() {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: const Color(0xFF1A1A2E),
+        title: const Text(
+          'Clear Health Data',
+          style: TextStyle(color: Colors.white),
+        ),
+        content: const Text(
+          'This will permanently delete all your stored health data (temperature, SpO2, and heart rate readings). This action cannot be undone.\n\nAre you sure you want to continue?',
+          style: TextStyle(color: Colors.white70),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text(
+              'Cancel',
+              style: TextStyle(color: Color(0xFF4ECDC4)),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              Navigator.of(context).pop();
+              await _clearUserData();
+            },
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            child: const Text('Clear Data'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _clearUserData() async {
+    try {
+      final authProvider = context.read<AuthProvider>();
+      final healthProvider = context.read<HealthProvider>();
+      final userId = authProvider.currentUserId;
+
+      if (userId != null) {
+        // Show loading indicator
+        showDialog(
+          context: context,
+          barrierDismissible: false,
+          builder: (context) => const AlertDialog(
+            backgroundColor: Color(0xFF1A1A2E),
+            content: Row(
+              children: [
+                CircularProgressIndicator(
+                  valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF4ECDC4)),
+                ),
+                SizedBox(width: 20),
+                Text('Clearing data...', style: TextStyle(color: Colors.white)),
+              ],
+            ),
+          ),
+        );
+
+        // Clear all data from storage service
+        await healthProvider.clearAllHealthData();
+
+        // Close loading dialog
+        if (mounted) {
+          Navigator.of(context).pop();
+        }
+
+        // Show success message
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('All health data has been cleared successfully'),
+              backgroundColor: Colors.green,
+              duration: Duration(seconds: 3),
+            ),
+          );
+        }
+      }
+    } catch (e) {
+      // Close loading dialog if still showing
+      if (mounted && Navigator.of(context).canPop()) {
+        Navigator.of(context).pop();
+      }
+
+      // Show error message
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error clearing data: $e'),
+            backgroundColor: Colors.red,
+            duration: const Duration(seconds: 3),
+          ),
+        );
+      }
+    }
   }
 
   Widget _buildCupertinoBatteryIndicator(int batteryLevel, bool isCharging) {

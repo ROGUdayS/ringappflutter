@@ -6,6 +6,7 @@ import 'dart:async';
 import '../providers/bluetooth_provider.dart';
 import '../providers/ios_connection_provider.dart';
 import '../providers/health_provider.dart';
+import '../widgets/health_chart_widget.dart';
 
 class HeartRateTestScreen extends StatefulWidget {
   const HeartRateTestScreen({super.key});
@@ -360,42 +361,18 @@ class _HeartRateTestScreenState extends State<HeartRateTestScreen> {
   }
 
   Widget _buildTodaysReadings(HealthProvider healthProvider) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text(
-          "Today's Readings",
-          style: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.bold,
-            color: Colors.white,
-          ),
-        ),
-        const SizedBox(height: 12),
-        Container(
-          height: 120,
-          decoration: BoxDecoration(
-            color: const Color(0xFF2C2C3E),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Center(
-            child: Text(
-              'No readings today',
-              style: const TextStyle(color: Colors.white70, fontSize: 14),
-            ),
-          ),
-        ),
-        const SizedBox(height: 8),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: const [
-            Text('6AM', style: TextStyle(color: Colors.white70, fontSize: 12)),
-            Text('12PM', style: TextStyle(color: Colors.white70, fontSize: 12)),
-            Text('6PM', style: TextStyle(color: Colors.white70, fontSize: 12)),
-            Text('Now', style: TextStyle(color: Colors.white70, fontSize: 12)),
-          ],
-        ),
-      ],
+    return Consumer<HealthProvider>(
+      builder: (context, healthProvider, child) {
+        return HealthChartWidget(
+          data: healthProvider.heartRateHistory,
+          title: "",
+          unit: ' BPM',
+          lineColor: const Color(0xFF4ECDC4),
+          minValue: 40,
+          maxValue: 200,
+          formatTimestamp: _formatTimestamp,
+        );
+      },
     );
   }
 
