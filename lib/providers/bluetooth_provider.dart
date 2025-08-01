@@ -86,11 +86,14 @@ class BluetoothProvider extends ChangeNotifier {
 
     // Listen to connection state changes
     _bluetoothService.connectionStateStream.listen((state) {
+      print('BluetoothProvider: Connection state stream received: $state');
       _connectionState = state;
       if (state == ConnectionState.connected) {
+        print('BluetoothProvider: Setting _isConnected to true');
         _lastSyncTime = DateTime.now();
         _isConnected = true;
       } else if (state == ConnectionState.disconnected) {
+        print('BluetoothProvider: Setting _isConnected to false');
         _isConnected = false;
         // If we have a bound device, attempt reconnection in background
         if (_isDeviceBound && _boundDeviceId != null) {
@@ -100,6 +103,7 @@ class BluetoothProvider extends ChangeNotifier {
           _attemptReconnectInBackground();
         }
       }
+      print('BluetoothProvider: Current _isConnected: $_isConnected, _connectionState: $_connectionState');
       notifyListeners();
     });
 
@@ -291,6 +295,7 @@ class BluetoothProvider extends ChangeNotifier {
           _connectedDeviceId = deviceId;
           _connectedDeviceName = deviceName;
           _connectionState = ConnectionState.connected;
+          _isConnected = true; // Ensure _isConnected is set when connection state is already connected
 
           // Try to get device info
           await refreshConnectedDeviceInfo();
@@ -710,17 +715,20 @@ class BluetoothProvider extends ChangeNotifier {
             _connectedDeviceId = device.id;
             _connectedDeviceName = device.name;
             _connectionState = ConnectionState.connected;
+            _isConnected = true; // Ensure _isConnected is set when manually setting connected state
           } else {
             print(
               'BluetoothProvider: Native side shows disconnected, connection failed',
             );
             _connectionState = ConnectionState.disconnected;
+            _isConnected = false; // Ensure _isConnected is set to false when connection fails
             notifyListeners();
             return false;
           }
         } catch (e) {
           print('BluetoothProvider: Error checking connection state: $e');
           _connectionState = ConnectionState.disconnected;
+          _isConnected = false; // Ensure _isConnected is set to false when connection fails
           notifyListeners();
           return false;
         }
@@ -728,6 +736,7 @@ class BluetoothProvider extends ChangeNotifier {
         // Connection state was already set to connected by stream listener
         _connectedDeviceId = device.id;
         _connectedDeviceName = device.name;
+        _isConnected = true; // Ensure _isConnected is set when connection state is already connected
       }
 
       print('BluetoothProvider: Connection stable, setting up services...');
@@ -806,6 +815,7 @@ class BluetoothProvider extends ChangeNotifier {
     } else {
       print('BluetoothProvider: Initial connection failed');
       _connectionState = ConnectionState.disconnected;
+      _isConnected = false; // Ensure _isConnected is set to false when initial connection fails
       notifyListeners();
       return false;
     }
@@ -844,6 +854,7 @@ class BluetoothProvider extends ChangeNotifier {
       _connectedDeviceName = null;
       _connectedDeviceBattery = 0;
       _connectionState = ConnectionState.disconnected;
+      _isConnected = false; // Ensure _isConnected is set to false when disconnecting
 
       // Stop background service
       await stopBackgroundService();
@@ -879,6 +890,7 @@ class BluetoothProvider extends ChangeNotifier {
       _connectedDeviceName = null;
       _connectedDeviceBattery = 0;
       _connectionState = ConnectionState.disconnected;
+      _isConnected = false; // Ensure _isConnected is set to false when forgetting device
 
       notifyListeners();
       print('BluetoothProvider: Device forgotten successfully');
@@ -888,6 +900,7 @@ class BluetoothProvider extends ChangeNotifier {
 
   /// Get the current connected device information
   Future<void> refreshConnectedDeviceInfo() async {
+    print('BluetoothProvider: refreshConnectedDeviceInfo called - _isInitialized: $_isInitialized, _isConnected: $_isConnected, isConnected: $isConnected');
     if (!_isInitialized || !isConnected) {
       print(
         'BluetoothProvider: Cannot refresh device info - not initialized or not connected',
