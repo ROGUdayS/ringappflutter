@@ -1,2 +1,38 @@
-configurations.maybeCreate("default")
-artifacts.add("default", file('SleepStagingNativeLib_v5_ring_release_v2.5.6.1.aar'))
+plugins {
+    id 'com.android.library'
+    id 'kotlin-android'
+}
+
+android {
+    namespace 'lib.linktop.nexring.sleep'
+    compileSdk 34
+
+    defaultConfig {
+        minSdk 23
+        targetSdk 34
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+    
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+    
+    kotlinOptions {
+        jvmTarget = '11'
+    }
+}
+
+dependencies {
+    implementation fileTree(dir: 'libs', include: ['*.jar'])
+    implementation fileTree(dir: 'libs', include: ['*.aar'])
+    
+    // Include the AAR file directly
+    implementation files('SleepStagingNativeLib_v5_ring_release_v2.5.6.1.aar')
+}

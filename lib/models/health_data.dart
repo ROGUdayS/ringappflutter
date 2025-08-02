@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/material.dart';
 
 /// Base class for all health readings
 abstract class HealthReading {
@@ -155,7 +156,280 @@ class HealthDataSnapshot {
   }
 }
 
-/// User health profile
+/// Health data model for storing various health metrics
+class HealthData {
+  final String id;
+  final String userId;
+  final DateTime timestamp;
+  final double? heartRate;
+  final double? bloodOxygen;
+  final double? temperature;
+  final int? steps;
+  final double? hrv;
+  final double? respiratoryRate;
+  final String? deviceId;
+  final String? dataType; // 'manual', 'device', 'workout'
+
+  HealthData({
+    required this.id,
+    required this.userId,
+    required this.timestamp,
+    this.heartRate,
+    this.bloodOxygen,
+    this.temperature,
+    this.steps,
+    this.hrv,
+    this.respiratoryRate,
+    this.deviceId,
+    this.dataType,
+  });
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'userId': userId,
+      'timestamp': timestamp.toIso8601String(),
+      'heartRate': heartRate,
+      'bloodOxygen': bloodOxygen,
+      'temperature': temperature,
+      'steps': steps,
+      'hrv': hrv,
+      'respiratoryRate': respiratoryRate,
+      'deviceId': deviceId,
+      'dataType': dataType,
+    };
+  }
+
+  factory HealthData.fromJson(Map<String, dynamic> json) {
+    return HealthData(
+      id: json['id'] as String,
+      userId: json['userId'] as String,
+      timestamp: DateTime.parse(json['timestamp'] as String),
+      heartRate: json['heartRate'] as double?,
+      bloodOxygen: json['bloodOxygen'] as double?,
+      temperature: json['temperature'] as double?,
+      steps: json['steps'] as int?,
+      hrv: json['hrv'] as double?,
+      respiratoryRate: json['respiratoryRate'] as double?,
+      deviceId: json['deviceId'] as String?,
+      dataType: json['dataType'] as String?,
+    );
+  }
+}
+
+/// Workout history model for storing workout sessions
+class WorkoutHistory {
+  final String id;
+  final String userId;
+  final String deviceId;
+  final DateTime startTime;
+  final DateTime endTime;
+  final String
+  workoutType; // 'running', 'walking', 'cycling', 'swimming', 'yoga'
+  final int durationMinutes;
+  final int totalSteps;
+  final double averageHeartRate;
+  final double maxHeartRate;
+  final double minHeartRate;
+  final double distance; // in meters
+  final double calories;
+  final int intensity; // 0 (easy), 1 (moderate), 2 (hard)
+  final Map<String, dynamic>?
+  rawData; // Raw workout data from device (nullable)
+  final DateTime createdAt;
+
+  WorkoutHistory({
+    required this.id,
+    required this.userId,
+    required this.deviceId,
+    required this.startTime,
+    required this.endTime,
+    required this.workoutType,
+    required this.durationMinutes,
+    required this.totalSteps,
+    required this.averageHeartRate,
+    required this.maxHeartRate,
+    required this.minHeartRate,
+    required this.distance,
+    required this.calories,
+    required this.intensity,
+    this.rawData,
+    required this.createdAt,
+  });
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'userId': userId,
+      'deviceId': deviceId,
+      'startTime': startTime.toIso8601String(),
+      'endTime': endTime.toIso8601String(),
+      'workoutType': workoutType,
+      'durationMinutes': durationMinutes,
+      'totalSteps': totalSteps,
+      'averageHeartRate': averageHeartRate,
+      'maxHeartRate': maxHeartRate,
+      'minHeartRate': minHeartRate,
+      'distance': distance,
+      'calories': calories,
+      'intensity': intensity,
+      'rawData': rawData,
+      'createdAt': createdAt.toIso8601String(),
+    };
+  }
+
+  factory WorkoutHistory.fromJson(Map<String, dynamic> json) {
+    return WorkoutHistory(
+      id: json['id'] as String,
+      userId: json['userId'] as String,
+      deviceId: json['deviceId'] as String,
+      startTime: DateTime.parse(json['startTime'] as String),
+      endTime: DateTime.parse(json['endTime'] as String),
+      workoutType: json['workoutType'] as String,
+      durationMinutes: json['durationMinutes'] as int,
+      totalSteps: json['totalSteps'] as int,
+      averageHeartRate: json['averageHeartRate'] as double,
+      maxHeartRate: json['maxHeartRate'] as double,
+      minHeartRate: json['minHeartRate'] as double,
+      distance: json['distance'] as double,
+      calories: json['calories'] as double,
+      intensity: json['intensity'] as int,
+      rawData: json['rawData'] as Map<String, dynamic>?,
+      createdAt: DateTime.parse(json['createdAt'] as String),
+    );
+  }
+
+  /// Calculate distance based on steps and user height using SDK formula
+  static double calculateDistance(int steps, double heightCm) {
+    // SDK Formula: StepLength (m) = 0.45 × Height (cm) ÷ 100
+    final stepLength = 0.45 * heightCm / 100;
+    return stepLength * steps;
+  }
+
+  /// Calculate calories using SDK formulas
+  static double calculateCalories({
+    required String workoutType,
+    required double weightKg,
+    required double durationHours,
+    required int steps,
+    required double heightCm,
+    required int intensity,
+  }) {
+    switch (workoutType.toLowerCase()) {
+      case 'running':
+      case 'walking':
+        // Formula: Calories = Distance × WeightCoefficients[intensity]
+        // WeightCoefficients = {0.05, 0.08, 0.1}
+        final weightCoefficients = [0.05, 0.08, 0.1];
+        final distance = calculateDistance(steps, heightCm);
+        return distance * weightCoefficients[intensity];
+
+      case 'cycling':
+        // Calories = Weight × MetCoefficients[intensity] × Duration
+        // MetCoefficients = {4.34, 6.02, 8.54}
+        final metCoefficients = [4.34, 6.02, 8.54];
+        return weightKg * metCoefficients[intensity] * durationHours;
+
+      case 'swimming':
+        // MetCoefficients = {3.83, 6.85, 8.54}
+        final metCoefficients = [3.83, 6.85, 8.54];
+        return weightKg * metCoefficients[intensity] * durationHours;
+
+      case 'yoga':
+        // Calories = Weight × MetCoefficient × Duration
+        // Different yoga types have different coefficients
+        final metCoefficient = 2.5; // Default to Hatha yoga
+        return weightKg * metCoefficient * durationHours;
+
+      default:
+        // Default calculation for other activities
+        return weightKg * 4.0 * durationHours;
+    }
+  }
+
+  /// Get formatted duration string
+  String get formattedDuration {
+    final hours = durationMinutes ~/ 60;
+    final minutes = durationMinutes % 60;
+
+    if (hours > 0) {
+      return '${hours}h ${minutes}m';
+    } else {
+      return '${minutes}m';
+    }
+  }
+
+  /// Get formatted distance string
+  String get formattedDistance {
+    if (distance >= 1000) {
+      return '${(distance / 1000).toStringAsFixed(1)} km';
+    } else {
+      return '${distance.toStringAsFixed(0)} m';
+    }
+  }
+
+  /// Get formatted date string
+  String get formattedDate {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final workoutDate = DateTime(
+      startTime.year,
+      startTime.month,
+      startTime.day,
+    );
+
+    if (workoutDate == today) {
+      return 'Today, ${startTime.hour}:${startTime.minute.toString().padLeft(2, '0')}';
+    } else if (workoutDate == today.subtract(const Duration(days: 1))) {
+      return 'Yesterday, ${startTime.hour}:${startTime.minute.toString().padLeft(2, '0')}';
+    } else {
+      final daysDiff = today.difference(workoutDate).inDays;
+      if (daysDiff == 2) {
+        return '2 days ago, ${startTime.hour}:${startTime.minute.toString().padLeft(2, '0')}';
+      } else {
+        return '${daysDiff} days ago, ${startTime.hour}:${startTime.minute.toString().padLeft(2, '0')}';
+      }
+    }
+  }
+
+  /// Get workout icon
+  IconData get workoutIcon {
+    switch (workoutType.toLowerCase()) {
+      case 'running':
+        return Icons.directions_run;
+      case 'walking':
+        return Icons.directions_walk;
+      case 'cycling':
+        return Icons.directions_bike;
+      case 'swimming':
+        return Icons.pool;
+      case 'yoga':
+        return Icons.self_improvement;
+      default:
+        return Icons.fitness_center;
+    }
+  }
+
+  /// Get workout color
+  Color get workoutColor {
+    switch (workoutType.toLowerCase()) {
+      case 'running':
+        return Colors.blue;
+      case 'walking':
+        return Colors.green;
+      case 'cycling':
+        return Colors.orange;
+      case 'swimming':
+        return Colors.cyan;
+      case 'yoga':
+        return Colors.purple;
+      default:
+        return Colors.grey;
+    }
+  }
+}
+
+/// User health profile for tracking device connections and sync status
 class UserHealthProfile {
   final String userId;
   final String? deviceId;

@@ -15,6 +15,7 @@ import 'spo2_test_screen.dart';
 import 'heart_rate_test_screen.dart';
 import 'health_history_screen.dart';
 import 'user_profile_screen.dart';
+import 'workout_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -66,13 +67,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return SafeArea(
       child: Column(
         children: [
-          _buildHeader(authProvider),
+          if (_selectedIndex == 0) _buildHeader(authProvider),
           Expanded(
             child: IndexedStack(
               index: _selectedIndex,
               children: [
                 _buildHomeTab(),
                 _buildHealthTab(),
+                _buildWorkoutTab(),
                 _buildSettingsTab(),
               ],
             ),
@@ -91,18 +93,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (_selectedIndex == 0) ...[
-            Text(
-              'Hello, $userName',
-              style: const TextStyle(
-                fontSize: 28,
-                fontWeight: FontWeight.bold,
-                color: Colors.white,
-              ),
+          Text(
+            'Hello, $userName',
+            style: const TextStyle(
+              fontSize: 28,
+              fontWeight: FontWeight.bold,
+              color: Colors.white,
             ),
-            const SizedBox(height: 20),
-            _buildRingStatus(),
-          ],
+          ),
+          const SizedBox(height: 20),
+          _buildRingStatus(),
         ],
       ),
     );
@@ -658,6 +658,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
           ],
         ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: Container(), // Empty space for balance
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Container(), // Empty space for balance
+            ),
+          ],
+        ),
       ],
     );
   }
@@ -702,6 +714,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
       ),
     );
+  }
+
+  Widget _buildWorkoutTab() {
+    return const WorkoutScreen();
   }
 
   Widget _buildHealthOverview() {
@@ -966,6 +982,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
           const BottomNavigationBarItem(
             icon: Icon(Icons.favorite),
             label: 'Health',
+          ),
+          const BottomNavigationBarItem(
+            icon: Icon(Icons.fitness_center),
+            label: 'Workout',
           ),
           BottomNavigationBarItem(
             icon: Container(

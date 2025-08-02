@@ -549,28 +549,37 @@ class LocalStorageService {
   /// Save user personal profile to SharedPreferences
   Future<void> saveUserPersonalProfile(UserProfile profile) async {
     final prefs = await SharedPreferences.getInstance();
+    final userSpecificKey = '${_userPersonalProfileKey}_${profile.userId}';
     await prefs.setString(
-      _userPersonalProfileKey,
+      userSpecificKey,
       jsonEncode(profile.toJson()),
     );
+    print('LocalStorageService: Saved profile for user ${profile.userId} with key: $userSpecificKey');
   }
 
   /// Get user personal profile from SharedPreferences
   Future<UserProfile?> getUserPersonalProfile(String userId) async {
     final prefs = await SharedPreferences.getInstance();
-    final profileJson = prefs.getString(_userPersonalProfileKey);
+    final userSpecificKey = '${_userPersonalProfileKey}_$userId';
+    final profileJson = prefs.getString(userSpecificKey);
+
+    print('LocalStorageService: Loading profile for user $userId with key: $userSpecificKey');
+    print('LocalStorageService: Profile JSON: $profileJson');
 
     if (profileJson != null) {
-      final profileData = jsonDecode(profileJson) as Map<String, dynamic>;
-      final profile = UserProfile.fromJson(profileData);
-
-      // Only return if it matches the requested user
-      if (profile.userId == userId) {
+      try {
+        final profileData = jsonDecode(profileJson) as Map<String, dynamic>;
+        final profile = UserProfile.fromJson(profileData);
+        print('LocalStorageService: Successfully loaded profile: $profile');
         return profile;
+      } catch (e) {
+        print('LocalStorageService: Error parsing profile JSON: $e');
+        return null;
       }
+    } else {
+      print('LocalStorageService: No profile found for user $userId');
+      return null;
     }
-
-    return null;
   }
 
   /// Update user personal profile
@@ -581,7 +590,9 @@ class LocalStorageService {
   /// Clear user personal profile
   Future<void> clearUserPersonalProfile(String userId) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_userPersonalProfileKey);
+    final userSpecificKey = '${_userPersonalProfileKey}_$userId';
+    await prefs.remove(userSpecificKey);
+    print('LocalStorageService: Cleared profile for user $userId');
   }
 
   // Photo storage methods

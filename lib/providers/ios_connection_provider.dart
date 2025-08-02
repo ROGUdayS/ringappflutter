@@ -44,6 +44,9 @@ class IOSConnectionProvider extends ChangeNotifier {
   // Heart rate event cache
   Map<String, dynamic>? _lastHeartRateEvent;
 
+  // Workout data event cache
+  Map<String, dynamic>? _lastWorkoutDataEvent;
+
   // Charging state cache
   bool? _lastChargingState;
 
@@ -76,6 +79,9 @@ class IOSConnectionProvider extends ChangeNotifier {
 
   // Heart rate event getter
   Map<String, dynamic>? get lastHeartRateEvent => _lastHeartRateEvent;
+
+  // Workout data event getter
+  Map<String, dynamic>? get lastWorkoutDataEvent => _lastWorkoutDataEvent;
 
   // Charging state getter
   bool? get lastChargingState => _lastChargingState;
@@ -347,6 +353,19 @@ class IOSConnectionProvider extends ChangeNotifier {
           'IOSConnectionProvider: Heart rate event received: ${event['heartRate']} BPM',
         );
         notifyListeners(); // Notify UI that heart rate data is available
+      } else if (event['type'] == 'workoutData') {
+        print(
+          'IOSConnectionProvider: Received workout data event with ${event['entries']?.length ?? 0} entries',
+        );
+        _lastWorkoutDataEvent = {
+          'statistics': event['statistics'] as Map?,
+          'entries': event['entries'] as List?,
+          'timestamp': event['timestamp'] as num?,
+        };
+        print(
+          'IOSConnectionProvider: Workout data event received with ${event['entries']?.length ?? 0} entries',
+        );
+        notifyListeners(); // Notify UI that workout data is available
       } else if (event['type'] == 'disconnected') {
         print('IOSConnectionProvider: Received disconnect event');
         _isConnected = false;
@@ -714,6 +733,10 @@ class IOSConnectionProvider extends ChangeNotifier {
 
   void clearLastHeartRateEvent() {
     _lastHeartRateEvent = null;
+  }
+
+  void clearLastWorkoutDataEvent() {
+    _lastWorkoutDataEvent = null;
   }
 
   /// Clear the last charging state after it's been processed
