@@ -326,8 +326,8 @@ class BluetoothService {
         final result = await _channel.invokeMethod('forceRequestPermissions');
         return result ?? false;
       } else if (Platform.isIOS) {
-        final result = await _channel.invokeMethod('forceRequestPermissions');
-        return result ?? false;
+        final result = await _nexRingService.requestBluetoothPermission();
+        return result;
       }
       return false;
     } catch (e) {
@@ -598,8 +598,9 @@ class BluetoothService {
   Future<String?> testPlugin() async {
     try {
       if (Platform.isIOS) {
-        final result = await _channel.invokeMethod('test');
-        return result;
+        // For iOS, we'll test the NexRingService instead
+        final result = await _nexRingService.initialize();
+        return result ? 'NexRingService is working!' : 'NexRingService failed to initialize';
       }
       return null;
     } catch (e) {
@@ -628,7 +629,7 @@ class BluetoothService {
       if (Platform.isAndroid) {
         await _channel.invokeMethod('rebootDevice');
       } else if (Platform.isIOS) {
-        await _channel.invokeMethod('rebootDevice');
+        await _nexRingService.rebootDevice();
       }
     } catch (e) {
       print('Error rebooting device: $e');
@@ -640,7 +641,7 @@ class BluetoothService {
       if (Platform.isAndroid) {
         await _channel.invokeMethod('shutdownDevice');
       } else if (Platform.isIOS) {
-        await _channel.invokeMethod('shutdownDevice');
+        await _nexRingService.shutdownDevice();
       }
     } catch (e) {
       print('Error shutting down device: $e');
@@ -652,7 +653,7 @@ class BluetoothService {
       if (Platform.isAndroid) {
         await _channel.invokeMethod('factoryResetDevice');
       } else if (Platform.isIOS) {
-        await _channel.invokeMethod('factoryResetDevice');
+        await _nexRingService.factoryResetDevice();
       }
     } catch (e) {
       print('Error factory resetting device: $e');
@@ -773,7 +774,7 @@ class BluetoothService {
         }
         return null;
       } else if (Platform.isIOS) {
-        final result = await _channel.invokeMethod('checkFirmwareUpdate');
+        final result = await _nexRingService.checkFirmwareUpdate();
         return result;
       }
       return null;
@@ -791,9 +792,8 @@ class BluetoothService {
           'filePath': filePath,
         });
       } else if (Platform.isIOS) {
-        await _channel.invokeMethod('startFirmwareUpgrade', {
-          'filePath': filePath,
-        });
+        // iOS firmware upgrade is not implemented in NexRingService yet
+        print('Firmware upgrade not implemented for iOS');
       }
     } catch (e) {
       print('Error starting firmware upgrade: $e');

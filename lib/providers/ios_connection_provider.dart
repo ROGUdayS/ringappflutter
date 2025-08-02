@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'dart:io';
 import '../services/nexring_service.dart';
 import '../services/binding_service.dart';
+import '../services/health_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:provider/provider.dart';
 import 'health_provider.dart';
@@ -88,6 +89,8 @@ class IOSConnectionProvider extends ChangeNotifier {
 
   IOSConnectionProvider() {
     if (Platform.isIOS) {
+      // Set up listeners immediately to avoid timing issues
+      _listenToEvents();
       _initialize();
     }
   }
@@ -101,8 +104,6 @@ class IOSConnectionProvider extends ChangeNotifier {
       _isInitialized = success;
 
       if (success) {
-        _listenToEvents();
-
         // Check for existing binding first (fast check)
         await checkExistingBinding();
 
@@ -233,6 +234,9 @@ class IOSConnectionProvider extends ChangeNotifier {
         getDeviceInfo();
         getBatteryInfo();
         startBatteryMonitoring();
+
+        // Trigger app launch workflow when device is ready (equivalent to onBleReady)
+        _triggerAppLaunchWorkflow();
       }
 
       // If disconnected, clear connection info and attempt reconnection if bound
@@ -825,6 +829,29 @@ class IOSConnectionProvider extends ChangeNotifier {
       }
     } catch (e) {
       print('IOSConnectionProvider: Error checking existing connection: $e');
+    }
+  }
+
+  /// Trigger app launch workflow when device is ready
+  void _triggerAppLaunchWorkflow() async {
+    try {
+      print('IOSConnectionProvider: 🔄 Triggering app launch workflow...');
+
+      // Create health service instance
+      final healthService = HealthService();
+
+      // Perform the complete workflow
+      final success = await healthService.performAppLaunchWorkflow();
+
+      if (success) {
+        print(
+          'IOSConnectionProvider: ✅ App launch workflow completed successfully',
+        );
+      } else {
+        print('IOSConnectionProvider: ❌ App launch workflow failed');
+      }
+    } catch (e) {
+      print('IOSConnectionProvider: Error in app launch workflow: $e');
     }
   }
 

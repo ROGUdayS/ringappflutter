@@ -84,10 +84,11 @@ class NexRingDevice {
 }
 
 class NexRingService {
-  static const MethodChannel _channel = MethodChannel('bluetooth_service');
-  static const EventChannel _eventChannel = EventChannel(
-    'bluetooth_connection',
-  );
+  static final NexRingService _instance = NexRingService._internal();
+  factory NexRingService() => _instance;
+
+  static const MethodChannel _channel = MethodChannel('nexring_service');
+  static const EventChannel _eventChannel = EventChannel('nexring_events');
 
   // Binding service for persistent binding state
   final BindingService _bindingService = BindingService();
@@ -118,7 +119,7 @@ class NexRingService {
   bool get isScanning => _isScanning;
   NexRingDevice? get connectedDevice => _connectedDevice;
 
-  NexRingService() {
+  NexRingService._internal() {
     _initializeChannels();
     _initializeMethodChannel();
   }

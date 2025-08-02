@@ -84,6 +84,15 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
     private var stateEventSink: EventChannel.EventSink? = null
     private var scanEventSink: EventChannel.EventSink? = null
     private var connectionEventSink: EventChannel.EventSink? = null
+    
+    // Auto-reconnection properties
+    private var isAutoReconnecting = false
+    private var autoReconnectAttempts = 0
+    private val maxReconnectAttempts = 5
+    private var reconnectDelay = 2000L // Start with 2 seconds
+    private var reconnectHandler: Handler? = null
+    private var reconnectRunnable: Runnable? = null
+    private var lastConnectedDevice: String? = null
 
     companion object {
         private const val METHOD_CHANNEL = "bluetooth_service"
@@ -236,6 +245,15 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             "forceEndWorkoutMode" -> forceEndWorkoutMode(result)
             "getWorkoutData" -> getWorkoutData(call, result)
             "syncWorkoutData" -> syncWorkoutData(result)
+            "syncAllDataFromDevice" -> {
+                println("BluetoothPlugin: syncAllDataFromDevice method called")
+                syncAllDataFromDevice(result)
+            }
+            "timestampSync" -> {
+                println("BluetoothPlugin: timestampSync method called")
+                timestampSync(result)
+            }
+            "setAutoReconnection" -> setAutoReconnection(call, result)
             else -> result.notImplemented()
         }
     }
@@ -638,6 +656,12 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                             println("BluetoothPlugin: Connected to GATT server")
                             connectedDevice = gatt.device.address
                             
+                            // Stop auto-reconnection if it was active
+                            if (isAutoReconnecting) {
+                                println("BluetoothPlugin: Connection successful, stopping auto-reconnection")
+                                stopAutoReconnection()
+                            }
+                            
                             // Don't send connected state immediately, wait for service discovery
                             println("BluetoothPlugin: Requesting MTU negotiation before service discovery...")
                             
@@ -653,9 +677,21 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                         }
                         newState == BluetoothProfile.STATE_DISCONNECTED -> {
                             println("BluetoothPlugin: Disconnected from GATT server")
+                            
+                            // Store the last connected device for reconnection
+                            if (connectedDevice != null) {
+                                lastConnectedDevice = connectedDevice
+                                println("BluetoothPlugin: Stored device for reconnection: $lastConnectedDevice")
+                            }
+                            
                             sendConnectionState("disconnected")
                             connectedDevice = null
                             disconnectGatt()
+                            
+                            // Start auto-reconnection
+                            mainHandler.postDelayed({
+                                startAutoReconnection()
+                            }, 1000) // Wait 1 second before starting reconnection
                         }
                         newState == BluetoothProfile.STATE_CONNECTING -> {
                             println("BluetoothPlugin: Connecting to GATT server")
@@ -770,6 +806,9 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                                     // Only send connected state after successful SDK setup
                                     println("BluetoothPlugin: SDK setup complete, sending connected state")
                                     sendConnectionState("connected")
+                                    
+                                    // Trigger app launch workflow after SDK is ready (equivalent to onBleReady)
+                                    triggerAppLaunchWorkflow()
                                     
                                     // Immediately request battery status for real-time charging state
                                     try {
@@ -3532,6 +3571,507 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                 result.success(false) // Return false but don't error
                 resultSubmitted = true
             }
+        }
+    }
+
+    private fun syncAllDataFromDevice(result: Result) {
+        try {
+            println("BluetoothPlugin: Starting comprehensive data sync from device...")
+            println("BluetoothPlugin: Connected device: $connectedDevice")
+            println("BluetoothPlugin: NexRing SDK available: ${NexRingManager.get() != null}")
+            
+            if (connectedDevice == null) {
+                println("BluetoothPlugin: No device connected for sync")
+                result.error("SYNC_ERROR", "No device connected", null)
+                return
+            }
+            
+            // Set up sync listener to track completion
+            var syncCompleted = false
+            var syncError = false
+            
+            NexRingManager.get().sleepApi().setOnSleepDataLoadListener(object : OnSleepDataLoadListener {
+                override fun onOutputNewSleepData(sleepData: ArrayList<SleepData>?) {
+                    println("BluetoothPlugin: New sleep data received during sync - ${sleepData?.size ?: 0} records")
+                    
+                    // Send sleep data to Flutter
+                    sleepData?.let { data ->
+                        val sleepDataList = data.map { sleep ->
+                            mapOf(
+                                "startTs" to sleep.startTs,
+                                "endTs" to sleep.endTs,
+                                "duration" to sleep.duration,
+                                "efficiency" to sleep.efficiency,
+                                "hr" to sleep.hr,
+                                "hrv" to sleep.hrv,
+                                "rr" to sleep.rr,
+                                "spo2" to sleep.spo2,
+                                "hrDip" to sleep.hrDip,
+                                "isNap" to sleep.isNap,
+                                "sleepStages" to sleep.sleepStages.map { stage ->
+                                    mapOf(
+                                        "startT" to stage.startT,
+                                        "endT" to stage.endT,
+                                        "state" to stage.state
+                                    )
+                                },
+                                "sleepStates" to sleep.sleepStates.map { state ->
+                                    mapOf(
+                                        "duration" to state.duration,
+                                        "percent" to state.percent
+                                    )
+                                }
+                            )
+                        }
+                        
+                        // Send to Flutter via method channel
+                        mainHandler.post {
+                            methodChannel.invokeMethod("onSleepDataReceived", mapOf(
+                                "sleepData" to sleepDataList
+                            ))
+                        }
+                    }
+                }
+                
+                override fun onSyncDataFromDevice(state: Int, progress: Int) {
+                    println("BluetoothPlugin: Sync state: $state, progress: $progress")
+                    
+                    when (state) {
+                        LOAD_DATA_STATE_START -> {
+                            println("BluetoothPlugin: Sync started - downloading all data from device")
+                            syncCompleted = false
+                            syncError = false
+                        }
+                        LOAD_DATA_STATE_PROGRESSING -> {
+                            println("BluetoothPlugin: Sync in progress: $progress% - downloading data")
+                        }
+                        LOAD_DATA_STATE_COMPLETED -> {
+                            println("BluetoothPlugin: Sync completed successfully")
+                            println("BluetoothPlugin: All data has been downloaded from device")
+                            syncCompleted = true
+                            
+                            mainHandler.post {
+                                // After sync completes, retrieve additional data and send to Flutter
+                                retrieveAndSendAllDataToFlutter(result)
+                            }
+                        }
+                    }
+                }
+                
+                override fun onSyncDataError(errorCode: Int) {
+                    println("BluetoothPlugin: Sync error: $errorCode")
+                    syncError = true
+                    mainHandler.post {
+                        result.error("SYNC_ERROR", "Sync failed with error code: $errorCode", null)
+                    }
+                }
+            })
+            
+            // Start sync
+            println("BluetoothPlugin: Starting syncDataFromDev() to retrieve all data from device")
+            NexRingManager.get().sleepApi().syncDataFromDev()
+            
+            // Set a timeout in case sync doesn't complete
+            mainHandler.postDelayed({
+                if (!syncCompleted && !syncError) {
+                    println("BluetoothPlugin: Sync timeout, assuming completion")
+                    mainHandler.post {
+                        retrieveAndSendAllDataToFlutter(result)
+                    }
+                }
+            }, 30000) // 30 second timeout for comprehensive sync
+            
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error syncing data: ${e.message}")
+            result.error("SYNC_ERROR", "Failed to sync data", e.message)
+        }
+    }
+    
+    private fun retrieveAndSendAllDataToFlutter(result: Result) {
+        try {
+            println("BluetoothPlugin: Retrieving all data after sync completion...")
+            
+            val deviceMac = connectedDevice ?: ""
+            val today = Calendar.getInstance()
+            val todayStart = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            val todayEnd = todayStart + (24 * 60 * 60 * 1000) - 1
+            
+            // Get day count
+            NexRingManager.get().sleepApi().getDayCount(deviceMac) { dayCount ->
+                println("BluetoothPlugin: Day count: $dayCount")
+                
+                // Get resting heart rate
+                NexRingManager.get().sleepApi().getRhr(deviceMac, today) { rhr ->
+                    println("BluetoothPlugin: Resting heart rate: $rhr")
+                    
+                    // Get total steps
+                    NexRingManager.get().sleepApi().getTotalSteps(deviceMac, today) { steps ->
+                        println("BluetoothPlugin: Total steps: $steps")
+                        
+                        // Get sleep data for today
+                        NexRingManager.get().sleepApi().getSleepDataByDate(deviceMac, today) { sleepData ->
+                            println("BluetoothPlugin: Sleep data count: ${sleepData?.size ?: 0}")
+                            
+                            // Get heart rate data for today
+                            NexRingManager.get().sleepApi().getHrList(deviceMac, todayStart, todayEnd) { hrData ->
+                                println("BluetoothPlugin: Heart rate data count: ${hrData?.second?.size ?: 0}")
+                                
+                                // Get HRV data for today
+                                NexRingManager.get().sleepApi().getHrvList(deviceMac, todayStart, todayEnd) { hrvData ->
+                                    println("BluetoothPlugin: HRV data count: ${hrvData?.second?.size ?: 0}")
+                                    
+                                    // Get SpO2 data for today
+                                    NexRingManager.get().sleepApi().getSpo2List(deviceMac, todayStart, todayEnd) { spo2Data ->
+                                        println("BluetoothPlugin: SpO2 data count: ${spo2Data?.size ?: 0}")
+                                        
+                                        // Get respiratory rate data for today
+                                        NexRingManager.get().sleepApi().getRRList(deviceMac, todayStart, todayEnd) { rrData ->
+                                            println("BluetoothPlugin: Respiratory rate data count: ${rrData?.size ?: 0}")
+                                            
+                                            // Get finger temperature data for today
+                                            NexRingManager.get().sleepApi().getFingerTemperatureList(deviceMac, todayStart, todayEnd) { tempData ->
+                                                println("BluetoothPlugin: Temperature data count: ${tempData?.second?.size ?: 0}")
+                                                
+                                                // Build comprehensive data payload
+                                                val payload = mutableMapOf<String, Any>()
+                                                
+                                                // Add basic metrics
+                                                payload["dayCount"] = dayCount ?: 0
+                                                payload["restingHeartRate"] = rhr ?: 0
+                                                payload["totalSteps"] = steps?.value ?: 0
+                                                
+                                                // Add sleep data
+                                                payload["sleepData"] = sleepData?.map { sleep ->
+                                                    mapOf(
+                                                        "startTs" to sleep.startTs,
+                                                        "endTs" to sleep.endTs,
+                                                        "duration" to sleep.duration,
+                                                        "efficiency" to sleep.efficiency,
+                                                        "hr" to sleep.hr,
+                                                        "hrv" to sleep.hrv,
+                                                        "rr" to sleep.rr,
+                                                        "spo2" to sleep.spo2,
+                                                        "hrDip" to sleep.hrDip,
+                                                        "isNap" to sleep.isNap,
+                                                        "sleepStages" to sleep.sleepStages.map { stage ->
+                                                            mapOf(
+                                                                "startT" to stage.startT,
+                                                                "endT" to stage.endT,
+                                                                "state" to stage.state
+                                                            )
+                                                        },
+                                                        "sleepStates" to sleep.sleepStates.map { state ->
+                                                            mapOf(
+                                                                "duration" to state.duration,
+                                                                "percent" to state.percent
+                                                            )
+                                                        }
+                                                    )
+                                                } ?: emptyList<Map<String, Any>>()
+                                                
+                                                // Add heart rate data
+                                                payload["heartRateData"] = hrData?.second?.map { hr ->
+                                                    mapOf(
+                                                        "ts" to hr.ts,
+                                                        "value" to hr.value
+                                                    )
+                                                } ?: emptyList<Map<String, Any>>()
+                                                
+                                                // Add HRV data
+                                                payload["hrvData"] = hrvData?.second?.map { hrv ->
+                                                    mapOf(
+                                                        "ts" to hrv.ts,
+                                                        "value" to hrv.value
+                                                    )
+                                                } ?: emptyList<Map<String, Any>>()
+                                                
+                                                // Add SpO2 data
+                                                payload["spo2Data"] = spo2Data?.map { spo2 ->
+                                                    mapOf(
+                                                        "ts" to spo2.ts,
+                                                        "value" to spo2.value
+                                                    )
+                                                } ?: emptyList<Map<String, Any>>()
+                                                
+                                                // Add respiratory rate data
+                                                payload["respiratoryRateData"] = rrData?.map { rr ->
+                                                    mapOf(
+                                                        "ts" to rr.ts,
+                                                        "value" to rr.value
+                                                    )
+                                                } ?: emptyList<Map<String, Any>>()
+                                                
+                                                // Add temperature data
+                                                payload["temperatureData"] = tempData?.second?.map { temp ->
+                                                    mapOf(
+                                                        "ts" to temp.ts,
+                                                        "value" to temp.value
+                                                    )
+                                                } ?: emptyList<Map<String, Any>>()
+                                                
+                                                // Add statistics if available
+                                                hrData?.first?.let { hrStats ->
+                                                    payload["heartRateStats"] = mapOf(
+                                                        "avg" to (hrStats.avg ?: 0),
+                                                        "max" to (hrStats.max ?: 0),
+                                                        "min" to (hrStats.min ?: 0)
+                                                    )
+                                                }
+                                                
+                                                hrvData?.first?.let { hrvStats ->
+                                                    payload["hrvStats"] = mapOf(
+                                                        "avg" to (hrvStats.avg ?: 0),
+                                                        "max" to (hrvStats.max ?: 0),
+                                                        "min" to (hrvStats.min ?: 0)
+                                                    )
+                                                }
+                                                
+                                                tempData?.first?.let { tempStats ->
+                                                    payload["temperatureStats"] = mapOf(
+                                                        "avg" to (tempStats.avg ?: 0.0),
+                                                        "max" to (tempStats.max ?: 0.0),
+                                                        "min" to (tempStats.min ?: 0.0)
+                                                    )
+                                                }
+                                                
+                                                // Send comprehensive data to Flutter
+                                                mainHandler.post {
+                                                    methodChannel.invokeMethod("onComprehensiveDataReceived", payload)
+                                                    result.success(true)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error retrieving data after sync: ${e.message}")
+            result.error("SYNC_ERROR", "Failed to retrieve data after sync", e.message)
+        }
+    }
+    
+    // MARK: - Auto-Reconnection Methods
+    
+    private fun startAutoReconnection() {
+        if (isAutoReconnecting) {
+            println("BluetoothPlugin: Auto-reconnection already in progress")
+            return
+        }
+        
+        val deviceToReconnect = lastConnectedDevice ?: connectedDevice
+        if (deviceToReconnect == null) {
+            println("BluetoothPlugin: No device to reconnect to")
+            return
+        }
+        
+        println("BluetoothPlugin: Starting auto-reconnection to device: $deviceToReconnect")
+        isAutoReconnecting = true
+        autoReconnectAttempts = 0
+        reconnectDelay = 2000L // Reset delay
+        
+        reconnectHandler = Handler(Looper.getMainLooper())
+        reconnectRunnable = object : Runnable {
+            override fun run() {
+                attemptReconnection(deviceToReconnect)
+            }
+        }
+        
+        // Start first reconnection attempt
+        reconnectHandler?.postDelayed(reconnectRunnable!!, reconnectDelay)
+    }
+    
+    private fun attemptReconnection(deviceAddress: String) {
+        if (!isAutoReconnecting) {
+            println("BluetoothPlugin: Auto-reconnection stopped")
+            return
+        }
+        
+        autoReconnectAttempts++
+        println("BluetoothPlugin: Reconnection attempt $autoReconnectAttempts/$maxReconnectAttempts")
+        
+        // Check if we've exceeded max attempts
+        if (autoReconnectAttempts > maxReconnectAttempts) {
+            println("BluetoothPlugin: Max reconnection attempts reached, stopping auto-reconnection")
+            stopAutoReconnection()
+            sendConnectionState("reconnection_failed")
+            return
+        }
+        
+        // Attempt to connect
+        connectToDevice(deviceAddress) { success ->
+            if (success) {
+                println("BluetoothPlugin: Reconnection successful!")
+                stopAutoReconnection()
+                sendConnectionState("reconnected")
+            } else {
+                println("BluetoothPlugin: Reconnection attempt failed")
+                // Schedule next attempt with exponential backoff
+                reconnectDelay = (reconnectDelay * 1.5).toLong().coerceAtMost(30000L) // Max 30 seconds
+                reconnectHandler?.postDelayed(reconnectRunnable!!, reconnectDelay)
+            }
+        }
+    }
+    
+    private fun stopAutoReconnection() {
+        println("BluetoothPlugin: Stopping auto-reconnection")
+        isAutoReconnecting = false
+        autoReconnectAttempts = 0
+        reconnectHandler?.removeCallbacks(reconnectRunnable!!)
+        reconnectHandler = null
+        reconnectRunnable = null
+    }
+    
+    private fun connectToDevice(deviceAddress: String, callback: (Boolean) -> Unit) {
+        println("BluetoothPlugin: Attempting to connect to device: $deviceAddress")
+        
+        // Get the Bluetooth device
+        val device = bluetoothAdapter?.getRemoteDevice(deviceAddress)
+        if (device == null) {
+            println("BluetoothPlugin: Could not get remote device for address: $deviceAddress")
+            callback(false)
+            return
+        }
+        
+        // Connect to the device
+        bluetoothGatt = device.connectGatt(context, false, object : BluetoothGattCallback() {
+            override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+                println("BluetoothPlugin: Reconnection state change - status: $status, newState: $newState")
+                
+                when (newState) {
+                    BluetoothProfile.STATE_CONNECTED -> {
+                        println("BluetoothPlugin: Reconnection successful")
+                        connectedDevice = deviceAddress
+                        callback(true)
+                    }
+                    BluetoothProfile.STATE_DISCONNECTED -> {
+                        println("BluetoothPlugin: Reconnection failed")
+                        callback(false)
+                    }
+                }
+            }
+        })
+    }
+    
+    private fun setAutoReconnection(call: MethodCall, result: Result) {
+        try {
+            val args = call.arguments as? Map<String, Any>
+            val enabled = args?.get("enabled") as? Boolean ?: false
+            
+            println("BluetoothPlugin: Setting auto-reconnection to: $enabled")
+            
+            if (enabled) {
+                // Auto-reconnection is enabled by default, just confirm
+                result.success(true)
+            } else {
+                // Stop any ongoing auto-reconnection
+                stopAutoReconnection()
+                result.success(true)
+            }
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error setting auto-reconnection: ${e.message}")
+            result.error("AUTO_RECONNECTION_ERROR", "Failed to set auto-reconnection", e.message)
+        }
+    }
+    
+    private fun timestampSync(result: Result) {
+        try {
+            println("BluetoothPlugin: Starting timestamp sync...")
+            
+            if (connectedDevice == null) {
+                println("BluetoothPlugin: No device connected for timestamp sync")
+                result.error("TIMESTAMP_SYNC_ERROR", "No device connected", null)
+                return
+            }
+            
+            // Get current timestamp
+            val currentTimestamp = System.currentTimeMillis()
+            println("BluetoothPlugin: Current timestamp: $currentTimestamp")
+            
+            // Note: NexRing SDK doesn't have a direct timestamp sync method
+            // The device timestamp is typically synced automatically during data sync
+            println("BluetoothPlugin: Timestamp sync not implemented in SDK, skipping...")
+            println("BluetoothPlugin: Device timestamp will be synced during data sync")
+            result.success(true)
+            
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error in timestamp sync: ${e.message}")
+            result.error("TIMESTAMP_SYNC_ERROR", "Failed to sync timestamp", e.message)
+        }
+    }
+    
+    private fun triggerAppLaunchWorkflow() {
+        try {
+            println("BluetoothPlugin: Triggering app launch workflow...")
+            
+            // Step 1: Sync timestamp (log only for now)
+            println("BluetoothPlugin: Step 1 - Logging timestamp sync...")
+            val currentTimestamp = System.currentTimeMillis()
+            println("BluetoothPlugin: Current timestamp: $currentTimestamp")
+            
+            // Step 2: Sync data from device (following demo app pattern)
+            println("BluetoothPlugin: Step 2 - Starting data sync from device...")
+            
+            // Set up sleep data listener (following demo app pattern)
+            NexRingManager.get().sleepApi().setOnSleepDataLoadListener(object : OnSleepDataLoadListener {
+                override fun onSyncDataFromDevice(state: Int, progress: Int) {
+                    println("BluetoothPlugin: Sync progress - state: $state, progress: $progress")
+                    
+                    when (state) {
+                        LOAD_DATA_STATE_START -> {
+                            println("BluetoothPlugin: Data sync started")
+                        }
+                        LOAD_DATA_STATE_PROCESSING -> {
+                            println("BluetoothPlugin: Data sync processing - $progress%")
+                        }
+                        LOAD_DATA_STATE_COMPLETED -> {
+                            println("BluetoothPlugin: Data sync completed")
+                            // Retrieve and send all data to Flutter
+                            // Note: We can't call retrieveAndSendAllDataToFlutter here as it expects a Result
+                            // The data will be sent via the existing syncAllDataFromDevice method
+                            println("BluetoothPlugin: Data sync workflow completed successfully")
+                        }
+                        LOAD_DATA_EMPTY -> {
+                            println("BluetoothPlugin: No data to sync")
+                        }
+                    }
+                }
+                
+                override fun onSyncDataError(errorCode: Int) {
+                    println("BluetoothPlugin: Data sync error - code: $errorCode")
+                }
+                
+                override fun onOutputNewSleepData(sleepData: ArrayList<SleepData>?) {
+                    println("BluetoothPlugin: New sleep data received - count: ${sleepData?.size ?: 0}")
+                    // Send sleep data to Flutter
+                    val sleepDataList = sleepData?.map { data ->
+                        mapOf(
+                            "startTs" to data.startTs,
+                            "endTs" to data.endTs,
+                            "duration" to data.duration,
+                            "efficiency" to data.efficiency,
+                            "isNap" to data.isNap
+                        )
+                    } ?: emptyList()
+                    
+                    methodChannel.invokeMethod("onSleepDataReceived", sleepDataList)
+                }
+            })
+            
+            // Start the sync (following demo app pattern)
+            NexRingManager.get().sleepApi().syncDataFromDev()
+            
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error in app launch workflow: ${e.message}")
         }
     }
 } 

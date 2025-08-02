@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'dart:io';
 import '../services/bluetooth_service.dart';
 import '../services/binding_service.dart';
+import '../services/health_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class BluetoothProvider extends ChangeNotifier {

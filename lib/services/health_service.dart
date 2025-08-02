@@ -2,9 +2,13 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'nexring_service.dart';
 import 'bluetooth_service.dart';
+import '../models/health_data.dart';
 
 class HealthService {
   static const MethodChannel _channel = MethodChannel('nexring_service');
+  static const MethodChannel bluetoothChannel = MethodChannel(
+    'bluetooth_service',
+  );
 
   /// Get finger temperature reading from the connected device
   Future<double?> getFingerTemperature() async {
@@ -443,6 +447,506 @@ class HealthService {
     } catch (e) {
       print('HealthService: Android device capabilities error: $e');
       return null;
+    }
+  }
+
+  /// Sync all data from the connected device
+  Future<bool> syncAllDataFromDevice() async {
+    try {
+      print('HealthService: Starting comprehensive data sync from device...');
+
+      if (Platform.isIOS) {
+        return await _syncAllDataFromDeviceIOS();
+      } else {
+        return await _syncAllDataFromDeviceAndroid();
+      }
+    } catch (e) {
+      print('HealthService: Error syncing all data from device: $e');
+      return false;
+    }
+  }
+
+  /// iOS-specific sync implementation
+  Future<bool> _syncAllDataFromDeviceIOS() async {
+    try {
+      print('HealthService: Starting iOS comprehensive data sync...');
+
+      final result = await _channel.invokeMethod<bool>('syncAllDataFromDevice');
+
+      if (result == true) {
+        print(
+          'HealthService: iOS comprehensive data sync initiated successfully',
+        );
+
+        // After sync completes, retrieve all data types
+        await _retrieveAllDataTypesIOS();
+
+        return true;
+      } else {
+        print('HealthService: iOS comprehensive data sync failed');
+        return false;
+      }
+    } catch (e) {
+      print('HealthService: Error in iOS sync: $e');
+      return false;
+    }
+  }
+
+  /// Android-specific sync implementation
+  Future<bool> _syncAllDataFromDeviceAndroid() async {
+    try {
+      final result = await bluetoothChannel.invokeMethod<bool>(
+        'syncAllDataFromDevice',
+      );
+
+      if (result == true) {
+        print(
+          'HealthService: Android comprehensive data sync initiated successfully',
+        );
+        return true;
+      } else {
+        print('HealthService: Android comprehensive data sync failed');
+        return false;
+      }
+    } catch (e) {
+      print('HealthService: Error in Android sync: $e');
+      return false;
+    }
+  }
+
+  /// Retrieve all data types after iOS sync completion
+  Future<void> _retrieveAllDataTypesIOS() async {
+    try {
+      print('HealthService: Retrieving all data types from iOS...');
+
+      // Get sleep data
+      final sleepData = await _channel.invokeMethod('getSleepData');
+      if (sleepData != null) {
+        print(
+          'HealthService: Retrieved ${(sleepData as List).length} sleep records from iOS',
+        );
+        _processSleepData(sleepData as List<dynamic>);
+      }
+
+      // Get heart rate data
+      final heartRateData = await _channel.invokeMethod('getHeartRateData');
+      if (heartRateData != null) {
+        final hrData = heartRateData as Map<String, dynamic>;
+        print(
+          'HealthService: Retrieved ${(hrData['data'] as List).length} heart rate records from iOS',
+        );
+        _processHeartRateData(hrData['data'] as List<dynamic>);
+      }
+
+      // Get HRV data
+      final hrvData = await _channel.invokeMethod('getHRVData');
+      if (hrvData != null) {
+        final hrvResult = hrvData as Map<String, dynamic>;
+        print(
+          'HealthService: Retrieved ${(hrvResult['data'] as List).length} HRV records from iOS',
+        );
+        _processHRVData(hrvResult['data'] as List<dynamic>);
+      }
+
+      // Get SpO2 data
+      final spo2Data = await _channel.invokeMethod('getSpO2Data');
+      if (spo2Data != null) {
+        print(
+          'HealthService: Retrieved ${(spo2Data as List).length} SpO2 records from iOS',
+        );
+        _processSpO2Data(spo2Data as List<dynamic>);
+      }
+
+      // Get temperature data
+      final tempData = await _channel.invokeMethod('getTemperatureData');
+      if (tempData != null) {
+        final tempResult = tempData as Map<String, dynamic>;
+        print(
+          'HealthService: Retrieved ${(tempResult['data'] as List).length} temperature records from iOS',
+        );
+        _processTemperatureData(tempResult['data'] as List<dynamic>);
+      }
+
+      // Get respiratory rate data
+      final respData = await _channel.invokeMethod('getRespiratoryRateData');
+      if (respData != null) {
+        print(
+          'HealthService: Retrieved ${(respData as List).length} respiratory rate records from iOS',
+        );
+        _processRespiratoryRateData(respData as List<dynamic>);
+      }
+
+      // Get steps data
+      final stepsData = await _channel.invokeMethod('getStepsData');
+      if (stepsData != null) {
+        print(
+          'HealthService: Retrieved ${(stepsData as List).length} steps records from iOS',
+        );
+        // Process steps data if needed
+      }
+
+      print('HealthService: All iOS data retrieval completed');
+    } catch (e) {
+      print('HealthService: Error retrieving iOS data: $e');
+    }
+  }
+
+  /// Handle comprehensive data received from device
+  void handleComprehensiveDataReceived(Map<String, dynamic> data) {
+    try {
+      print('HealthService: Received comprehensive data from device');
+
+      // Extract basic metrics
+      final dayCount = data['dayCount'] as int?;
+      final restingHeartRate = data['restingHeartRate'] as int?;
+      final totalSteps = data['totalSteps'] as int?;
+
+      print('HealthService: Day count: $dayCount');
+      print('HealthService: Resting heart rate: $restingHeartRate');
+      print('HealthService: Total steps: $totalSteps');
+
+      // Handle sleep data
+      final sleepData = data['sleepData'] as List<dynamic>?;
+      if (sleepData != null) {
+        print('HealthService: Processing ${sleepData.length} sleep records');
+        _processSleepData(sleepData);
+      }
+
+      // Handle heart rate data
+      final heartRateData = data['heartRateData'] as List<dynamic>?;
+      if (heartRateData != null) {
+        print(
+          'HealthService: Processing ${heartRateData.length} heart rate records',
+        );
+        _processHeartRateData(heartRateData);
+      }
+
+      // Handle HRV data
+      final hrvData = data['hrvData'] as List<dynamic>?;
+      if (hrvData != null) {
+        print('HealthService: Processing ${hrvData.length} HRV records');
+        _processHRVData(hrvData);
+      }
+
+      // Handle SpO2 data
+      final spo2Data = data['spo2Data'] as List<dynamic>?;
+      if (spo2Data != null) {
+        print('HealthService: Processing ${spo2Data.length} SpO2 records');
+        _processSpO2Data(spo2Data);
+      }
+
+      // Handle respiratory rate data
+      final respiratoryRateData = data['respiratoryRateData'] as List<dynamic>?;
+      if (respiratoryRateData != null) {
+        print(
+          'HealthService: Processing ${respiratoryRateData.length} respiratory rate records',
+        );
+        _processRespiratoryRateData(respiratoryRateData);
+      }
+
+      // Handle temperature data
+      final temperatureData = data['temperatureData'] as List<dynamic>?;
+      if (temperatureData != null) {
+        print(
+          'HealthService: Processing ${temperatureData.length} temperature records',
+        );
+        _processTemperatureData(temperatureData);
+      }
+
+      // Handle statistics
+      final heartRateStats = data['heartRateStats'] as Map<String, dynamic>?;
+      final hrvStats = data['hrvStats'] as Map<String, dynamic>?;
+      final temperatureStats =
+          data['temperatureStats'] as Map<String, dynamic>?;
+
+      if (heartRateStats != null) {
+        print(
+          'HealthService: Heart rate stats - Avg: ${heartRateStats['avg']}, Max: ${heartRateStats['max']}, Min: ${heartRateStats['min']}',
+        );
+      }
+
+      if (hrvStats != null) {
+        print(
+          'HealthService: HRV stats - Avg: ${hrvStats['avg']}, Max: ${hrvStats['max']}, Min: ${hrvStats['min']}',
+        );
+      }
+
+      if (temperatureStats != null) {
+        print(
+          'HealthService: Temperature stats - Avg: ${temperatureStats['avg']}, Max: ${temperatureStats['max']}, Min: ${temperatureStats['min']}',
+        );
+      }
+
+      // Notify listeners that comprehensive data has been received
+      _notifyComprehensiveDataReceived();
+    } catch (e) {
+      print('HealthService: Error processing comprehensive data: $e');
+    }
+  }
+
+  void _processSleepData(List<dynamic> sleepDataList) {
+    try {
+      for (final sleepData in sleepDataList) {
+        final startTs = sleepData['startTs'] as int;
+        final endTs = sleepData['endTs'] as int;
+        final duration = sleepData['duration'] as int;
+        final efficiency = sleepData['efficiency'] as double;
+        final hr = sleepData['hr'] as double;
+        final hrv = sleepData['hrv'] as double;
+        final rr = sleepData['rr'] as double;
+        final spo2 = sleepData['spo2'] as double?;
+        final hrDip = sleepData['hrDip'] as double;
+        final isNap = sleepData['isNap'] as bool;
+
+        // Create sleep session object
+        final sleepSession = SleepSession(
+          startTime: DateTime.fromMillisecondsSinceEpoch(startTs),
+          endTime: DateTime.fromMillisecondsSinceEpoch(endTs),
+          duration: Duration(milliseconds: duration),
+          efficiency: efficiency,
+          averageHeartRate: hr,
+          averageHRV: hrv,
+          averageRespiratoryRate: rr,
+          averageSpO2: spo2,
+          heartRateDip: hrDip,
+          isNap: isNap,
+        );
+
+        // Store sleep session (you can implement this in LocalStorageService)
+        print(
+          'HealthService: Processed sleep session - ${sleepSession.startTime} to ${sleepSession.endTime}',
+        );
+      }
+    } catch (e) {
+      print('HealthService: Error processing sleep data: $e');
+    }
+  }
+
+  void _processHeartRateData(List<dynamic> heartRateDataList) {
+    try {
+      for (final hrData in heartRateDataList) {
+        final ts = hrData['ts'] as int;
+        final value = hrData['value'] as int;
+
+        final reading = HeartRateReading(
+          heartRate: value,
+          timestamp: DateTime.fromMillisecondsSinceEpoch(ts),
+          userId: 'current_user', // You should get this from your auth system
+        );
+
+        // Store heart rate reading (you can implement this in LocalStorageService)
+        print(
+          'HealthService: Processed heart rate reading - $value at ${reading.timestamp}',
+        );
+      }
+    } catch (e) {
+      print('HealthService: Error processing heart rate data: $e');
+    }
+  }
+
+  void _processHRVData(List<dynamic> hrvDataList) {
+    try {
+      for (final hrvData in hrvDataList) {
+        final ts = hrvData['ts'] as int;
+        final value = hrvData['value'] as int;
+
+        // Store HRV data (you may need to create a specific model for this)
+        // For now, we'll store it as part of heart rate data or create a separate storage method
+        print(
+          'HealthService: HRV reading - $value at ${DateTime.fromMillisecondsSinceEpoch(ts)}',
+        );
+      }
+    } catch (e) {
+      print('HealthService: Error processing HRV data: $e');
+    }
+  }
+
+  void _processSpO2Data(List<dynamic> spo2DataList) {
+    try {
+      for (final spo2Data in spo2DataList) {
+        final ts = spo2Data['ts'] as int;
+        final value = spo2Data['value'] as int;
+
+        final reading = SpO2Reading(
+          spo2: value,
+          timestamp: DateTime.fromMillisecondsSinceEpoch(ts),
+          userId: 'current_user', // You should get this from your auth system
+        );
+
+        // Store SpO2 reading (you can implement this in LocalStorageService)
+        print(
+          'HealthService: Processed SpO2 reading - $value at ${reading.timestamp}',
+        );
+      }
+    } catch (e) {
+      print('HealthService: Error processing SpO2 data: $e');
+    }
+  }
+
+  void _processRespiratoryRateData(List<dynamic> respiratoryRateDataList) {
+    try {
+      for (final rrData in respiratoryRateDataList) {
+        final ts = rrData['ts'] as int;
+        final value = rrData['value'] as int;
+
+        // Store respiratory rate data (you may need to create a specific model for this)
+        print(
+          'HealthService: Respiratory rate reading - $value at ${DateTime.fromMillisecondsSinceEpoch(ts)}',
+        );
+      }
+    } catch (e) {
+      print('HealthService: Error processing respiratory rate data: $e');
+    }
+  }
+
+  void _processTemperatureData(List<dynamic> temperatureDataList) {
+    try {
+      for (final tempData in temperatureDataList) {
+        final ts = tempData['ts'] as int;
+        final value = tempData['value'] as double;
+
+        final reading = TemperatureReading(
+          temperature: value,
+          timestamp: DateTime.fromMillisecondsSinceEpoch(ts),
+          userId: 'current_user', // You should get this from your auth system
+        );
+
+        // Store temperature reading (you can implement this in LocalStorageService)
+        print(
+          'HealthService: Processed temperature reading - $value at ${reading.timestamp}',
+        );
+      }
+    } catch (e) {
+      print('HealthService: Error processing temperature data: $e');
+    }
+  }
+
+  void _notifyComprehensiveDataReceived() {
+    // Notify listeners that comprehensive data has been received
+    // This can be used to update the UI or trigger other actions
+    print('HealthService: Comprehensive data sync completed');
+  }
+
+  /// Handle auto-reconnection events
+  void handleReconnectionEvent(String state, String? deviceId) {
+    print(
+      'HealthService: Reconnection event - State: $state, Device: $deviceId',
+    );
+
+    switch (state) {
+      case 'reconnecting':
+        print('HealthService: Auto-reconnection in progress');
+        break;
+      case 'reconnected':
+        print('HealthService: Auto-reconnection successful');
+        break;
+      case 'reconnection_failed':
+        print('HealthService: Auto-reconnection failed after max attempts');
+        break;
+      default:
+        print('HealthService: Unknown reconnection state: $state');
+    }
+  }
+
+  /// Enable or disable auto-reconnection
+  Future<bool> setAutoReconnection(bool enabled) async {
+    try {
+      print('HealthService: Setting auto-reconnection to: $enabled');
+
+      final result = await bluetoothChannel.invokeMethod<bool>('setAutoReconnection', {
+        'enabled': enabled,
+      });
+
+      if (result == true) {
+        print('HealthService: Auto-reconnection setting updated successfully');
+        return true;
+      } else {
+        print('HealthService: Failed to update auto-reconnection setting');
+        return false;
+      }
+    } catch (e) {
+      print('HealthService: Error setting auto-reconnection: $e');
+      return false;
+    }
+  }
+  
+  /// Sync device timestamp
+  Future<bool> syncTimestamp() async {
+    try {
+      print('HealthService: Starting timestamp sync...');
+
+      if (Platform.isIOS) {
+        return await _syncTimestampIOS();
+      } else {
+        return await _syncTimestampAndroid();
+      }
+    } catch (e) {
+      print('HealthService: Error syncing timestamp: $e');
+      return false;
+    }
+  }
+  
+  /// iOS-specific timestamp sync
+  Future<bool> _syncTimestampIOS() async {
+    try {
+      final result = await _channel.invokeMethod<bool>('timestampSync');
+      
+      if (result == true) {
+        print('HealthService: iOS timestamp sync successful');
+        return true;
+      } else {
+        print('HealthService: iOS timestamp sync failed');
+        return false;
+      }
+    } catch (e) {
+      print('HealthService: Error in iOS timestamp sync: $e');
+      return false;
+    }
+  }
+  
+  /// Android-specific timestamp sync
+  Future<bool> _syncTimestampAndroid() async {
+    try {
+      final result = await bluetoothChannel.invokeMethod<bool>('timestampSync');
+      
+      if (result == true) {
+        print('HealthService: Android timestamp sync successful');
+        return true;
+      } else {
+        print('HealthService: Android timestamp sync failed');
+        return false;
+      }
+    } catch (e) {
+      print('HealthService: Error in Android timestamp sync: $e');
+      return false;
+    }
+  }
+  
+  /// Complete app launch/resume workflow
+  Future<bool> performAppLaunchWorkflow() async {
+    try {
+      print('HealthService: Starting app launch/resume workflow...');
+      
+      // Step 1: Sync timestamp
+      print('HealthService: Step 1 - Syncing timestamp...');
+      final timestampSuccess = await syncTimestamp();
+      if (!timestampSuccess) {
+        print('HealthService: Timestamp sync failed, continuing with workflow...');
+      }
+      
+      // Step 2: Sync data from device
+      print('HealthService: Step 2 - Syncing data from device...');
+      final dataSyncSuccess = await syncAllDataFromDevice();
+      if (!dataSyncSuccess) {
+        print('HealthService: Data sync failed');
+        return false;
+      }
+      
+      print('HealthService: App launch/resume workflow completed successfully');
+      return true;
+    } catch (e) {
+      print('HealthService: Error in app launch workflow: $e');
+      return false;
     }
   }
 }

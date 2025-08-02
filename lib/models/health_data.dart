@@ -536,3 +536,184 @@ class UserProfile {
     );
   }
 }
+
+/// Sleep session data model for storing sleep data from device
+class SleepSession {
+  final DateTime startTime;
+  final DateTime endTime;
+  final Duration duration;
+  final double efficiency;
+  final double averageHeartRate;
+  final double averageHRV;
+  final double averageRespiratoryRate;
+  final double? averageSpO2;
+  final double heartRateDip;
+  final bool isNap;
+  final List<SleepStage>? sleepStages;
+  final List<SleepState>? sleepStates;
+  final String? deviceId;
+  final String? userId;
+
+  SleepSession({
+    required this.startTime,
+    required this.endTime,
+    required this.duration,
+    required this.efficiency,
+    required this.averageHeartRate,
+    required this.averageHRV,
+    required this.averageRespiratoryRate,
+    this.averageSpO2,
+    required this.heartRateDip,
+    required this.isNap,
+    this.sleepStages,
+    this.sleepStates,
+    this.deviceId,
+    this.userId,
+  });
+
+  Map<String, dynamic> toJson() {
+    return {
+      'startTime': startTime.toIso8601String(),
+      'endTime': endTime.toIso8601String(),
+      'duration': duration.inMilliseconds,
+      'efficiency': efficiency,
+      'averageHeartRate': averageHeartRate,
+      'averageHRV': averageHRV,
+      'averageRespiratoryRate': averageRespiratoryRate,
+      'averageSpO2': averageSpO2,
+      'heartRateDip': heartRateDip,
+      'isNap': isNap,
+      'sleepStages': sleepStages?.map((stage) => stage.toJson()).toList(),
+      'sleepStates': sleepStates?.map((state) => state.toJson()).toList(),
+      'deviceId': deviceId,
+      'userId': userId,
+    };
+  }
+
+  factory SleepSession.fromJson(Map<String, dynamic> json) {
+    return SleepSession(
+      startTime: DateTime.parse(json['startTime'] as String),
+      endTime: DateTime.parse(json['endTime'] as String),
+      duration: Duration(milliseconds: json['duration'] as int),
+      efficiency: json['efficiency'] as double,
+      averageHeartRate: json['averageHeartRate'] as double,
+      averageHRV: json['averageHRV'] as double,
+      averageRespiratoryRate: json['averageRespiratoryRate'] as double,
+      averageSpO2: json['averageSpO2'] as double?,
+      heartRateDip: json['heartRateDip'] as double,
+      isNap: json['isNap'] as bool,
+      sleepStages: (json['sleepStages'] as List<dynamic>?)
+          ?.map((stage) => SleepStage.fromJson(stage as Map<String, dynamic>))
+          .toList(),
+      sleepStates: (json['sleepStates'] as List<dynamic>?)
+          ?.map((state) => SleepState.fromJson(state as Map<String, dynamic>))
+          .toList(),
+      deviceId: json['deviceId'] as String?,
+      userId: json['userId'] as String?,
+    );
+  }
+}
+
+/// Sleep stage data model
+class SleepStage {
+  final double startT;
+  final double endT;
+  final int state;
+
+  SleepStage({required this.startT, required this.endT, required this.state});
+
+  Map<String, dynamic> toJson() {
+    return {'startT': startT, 'endT': endT, 'state': state};
+  }
+
+  factory SleepStage.fromJson(Map<String, dynamic> json) {
+    return SleepStage(
+      startT: json['startT'] as double,
+      endT: json['endT'] as double,
+      state: json['state'] as int,
+    );
+  }
+}
+
+/// Sleep state data model
+class SleepState {
+  final int duration;
+  final double percent;
+
+  SleepState({required this.duration, required this.percent});
+
+  Map<String, dynamic> toJson() {
+    return {'duration': duration, 'percent': percent};
+  }
+
+  factory SleepState.fromJson(Map<String, dynamic> json) {
+    return SleepState(
+      duration: json['duration'] as int,
+      percent: json['percent'] as double,
+    );
+  }
+}
+
+/// HRV reading data model
+class HRVReading extends HealthReading {
+  final int hrv;
+  final String? deviceId;
+
+  HRVReading({
+    required super.timestamp,
+    required super.userId,
+    required this.hrv,
+    this.deviceId,
+  });
+
+  @override
+  Map<String, dynamic> toJson() {
+    return {
+      'timestamp': timestamp.toIso8601String(),
+      'userId': userId,
+      'hrv': hrv,
+      'deviceId': deviceId,
+    };
+  }
+
+  factory HRVReading.fromJson(Map<String, dynamic> json) {
+    return HRVReading(
+      timestamp: DateTime.parse(json['timestamp'] as String),
+      userId: json['userId'] as String,
+      hrv: json['hrv'] as int,
+      deviceId: json['deviceId'] as String?,
+    );
+  }
+}
+
+/// Respiratory rate reading data model
+class RespiratoryRateReading extends HealthReading {
+  final int respiratoryRate;
+  final String? deviceId;
+
+  RespiratoryRateReading({
+    required super.timestamp,
+    required super.userId,
+    required this.respiratoryRate,
+    this.deviceId,
+  });
+
+  @override
+  Map<String, dynamic> toJson() {
+    return {
+      'timestamp': timestamp.toIso8601String(),
+      'userId': userId,
+      'respiratoryRate': respiratoryRate,
+      'deviceId': deviceId,
+    };
+  }
+
+  factory RespiratoryRateReading.fromJson(Map<String, dynamic> json) {
+    return RespiratoryRateReading(
+      timestamp: DateTime.parse(json['timestamp'] as String),
+      userId: json['userId'] as String,
+      respiratoryRate: json['respiratoryRate'] as int,
+      deviceId: json['deviceId'] as String?,
+    );
+  }
+}

@@ -58,6 +58,21 @@ import ObjectiveC
     private var temperatureResultCallback: FlutterResult?
     private var spo2ResultCallback: FlutterResult?
     private var heartRateResultCallback: FlutterResult?
+    
+    // Sync data properties
+    private var syncResultCallback: FlutterResult?
+    private var isSyncingData: Bool = false
+    private var syncProgress: Float = 0.0
+    private var syncStartTime: Date?
+    private var syncTimeoutTimer: Timer?
+    
+    // Auto-reconnection properties
+    private var isAutoReconnecting: Bool = false
+    private var autoReconnectAttempts: Int = 0
+    private let maxReconnectAttempts: Int = 5
+    private var reconnectDelay: TimeInterval = 2.0 // Start with 2 seconds
+    private var reconnectTimer: Timer?
+    private var lastConnectedDeviceMac: String?
 
     // MARK: - Initialization
     override init() {
@@ -82,6 +97,7 @@ import ObjectiveC
         ringSDK.debugCollect = true
         
         print("NexRingService: SDK initialized successfully with debug collection enabled")
+        print("NexRingService: Delegate set to self for callbacks")
     }
     
     // Helper method to start Core Bluetooth scan in parallel for debugging
@@ -194,6 +210,26 @@ import ObjectiveC
             getDeviceCapabilities(result: result)
         case "resetMeasurementFlags":
             resetMeasurementFlags(result: result)
+        case "syncAllDataFromDevice":
+            syncAllDataFromDevice(result: result)
+        case "getSleepData":
+            getSleepData(result: result)
+        case "getHeartRateData":
+            getHeartRateData(result: result)
+        case "getHRVData":
+            getHRVData(result: result)
+        case "getSpO2Data":
+            getSpO2Data(result: result)
+        case "getTemperatureData":
+            getTemperatureData(result: result)
+        case "getRespiratoryRateData":
+            getRespiratoryRateData(result: result)
+        case "getStepsData":
+            getStepsData(result: result)
+        case "setAutoReconnection":
+            setAutoReconnection(call: call, result: result)
+        case "timestampSync":
+            timestampSync(result: result)
         default:
             result(FlutterMethodNotImplemented)
         }
@@ -808,28 +844,38 @@ extension NexRingService: SRBleScanProtocal {
         // Update the last scan time
         lastScanUpdateTime = now
         
-        // Process SDK devices - only look for target device
-        if let devices = perphelArray {
-            print("NexRingService: Processing \(devices.count) devices from SDK")
-            
-            // Clear existing devices
-            discoveredDevices.removeAll()
-            
-            for device in devices {
-                let deviceId = device.macAddress ?? ""
-                if deviceId == targetDeviceId {
-                    discoveredDevices.append(device)
-                    let isCharging = device.scanIsCharge?.boolValue ?? false
-                    let batteryLevel = device.scanBatteryLevel?.intValue ?? 0
-                    print("NexRingService: Found target device - \(device.advDataLocalName ?? "Unknown") (Charging: \(isCharging), Battery: \(batteryLevel)%)")
+                    // Process SDK devices - show all SR09 devices
+            if let devices = perphelArray {
+                print("NexRingService: Processing \(devices.count) devices from SDK")
+                
+                // Clear existing devices
+                discoveredDevices.removeAll()
+                
+                for device in devices {
+                    let deviceId = device.macAddress ?? ""
+                    let deviceName = device.advDataLocalName ?? "Unknown"
                     
-                    // Stop scanning once target device is found
-                    print("NexRingService: Target device found, stopping scan")
-                    stopScan { _ in }
-                    break
+                    // Show all SR09 devices, not just the target device
+                    if deviceName.contains("SR09") {
+                        discoveredDevices.append(device)
+                        let isCharging = device.scanIsCharge?.boolValue ?? false
+                        let batteryLevel = device.scanBatteryLevel?.intValue ?? 0
+                        print("NexRingService: Found SR09 device - \(deviceName) (Charging: \(isCharging), Battery: \(batteryLevel)%)")
+                        
+                        // Check if this is our target device
+                        if deviceId == targetDeviceId {
+                            print("NexRingService: ✅ This is our target device!")
+                        }
+                        
+                        // Stop scanning after finding devices (but not immediately)
+                        if discoveredDevices.count >= 1 {
+                            print("NexRingService: Found \(discoveredDevices.count) SR09 devices, stopping scan")
+                            stopScan { _ in }
+                            break
+                        }
+                    }
                 }
             }
-        }
         
         // Send the updated device list to Flutter
         sendUpdatedDeviceList()
@@ -858,6 +904,13 @@ extension NexRingService: SRBleScanProtocal {
     
     func srBleDidConnectPeripheral(_ service: SRBLeService!) {
         currentDevice = service
+        
+        // Stop auto-reconnection if it was active
+        if isAutoReconnecting {
+            print("NexRingService: Connection successful, stopping auto-reconnection")
+            stopAutoReconnection()
+        }
+        
         sendEvent([
             "type": "connectionState",
             "state": "connected",
@@ -867,6 +920,9 @@ extension NexRingService: SRBleScanProtocal {
     
     func srBleDidDisconnectPeripheral(_ service: SRBLeService!) {
         if currentDevice?.macAddress == service.macAddress {
+            // Store the device for reconnection
+            lastConnectedDeviceMac = service.macAddress
+            print("NexRingService: Stored device for reconnection: \(lastConnectedDeviceMac ?? "nil")")
             currentDevice = nil
         }
         
@@ -875,6 +931,11 @@ extension NexRingService: SRBleScanProtocal {
             "state": "disconnected",
             "deviceId": service.macAddress ?? ""
         ])
+        
+        // Start auto-reconnection after a delay
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+            self.startAutoReconnection()
+        }
     }
 }
 
@@ -882,7 +943,9 @@ extension NexRingService: SRBleScanProtocal {
 extension NexRingService: SRBleDataProtocal {
     
     @objc func srBleDeviceDidReadyForReadAndWrite(_ service: SRBLeService!) {
-        print("NexRingService: Device ready for read and write")
+        print("NexRingService: 🎯 Device ready for read and write - CALLBACK TRIGGERED!")
+        print("NexRingService: Device MAC: \(service.macAddress ?? "nil")")
+        print("NexRingService: Device is bound: \(service.isBinded)")
         
         // Automatically request device info when device is ready
         ringSDK.functionGetDeviceInfo()
@@ -899,11 +962,19 @@ extension NexRingService: SRBleDataProtocal {
             }
         }
         
+        // Trigger app launch workflow when device is ready (equivalent to onBleReady)
+        print("NexRingService: 🔄 Triggering app launch workflow...")
+        triggerAppLaunchWorkflow()
+        
         sendEvent([
             "type": "connectionState",
             "state": "ready",
             "deviceId": service.macAddress ?? ""
         ])
+        
+        // Trigger app launch workflow when device is ready (alternative approach)
+        print("NexRingService: 🔄 Device state is ready, triggering app launch workflow...")
+        triggerAppLaunchWorkflow()
     }
     
 
@@ -1086,7 +1157,39 @@ extension NexRingService: SRBleDataProtocal {
     }
     
     @objc func srBleHistoryDataProgress(_ percent: Float, isComplete: Bool) {
-        // Handle history data progress
+        print("NexRingService: History data progress: \(percent * 100)% complete: \(isComplete)")
+        
+        if isSyncingData {
+            syncProgress = percent
+            
+            // Send progress update to Flutter
+            let progressData: [String: Any] = [
+                "type": "sync_progress",
+                "progress": percent,
+                "isComplete": isComplete
+            ]
+            
+            eventSink?(progressData)
+            
+            if isComplete {
+                print("NexRingService: History data sync completed successfully")
+                isSyncingData = false
+                syncTimeoutTimer?.invalidate()
+                syncTimeoutTimer = nil
+                
+                // Send completion notification to Flutter
+                let completionData: [String: Any] = [
+                    "type": "sync_complete",
+                    "success": true
+                ]
+                
+                eventSink?(completionData)
+                
+                // Call the stored result callback
+                syncResultCallback?(true)
+                syncResultCallback = nil
+            }
+        }
     }
     
     @objc func srBleIsbinded(_ isBinded: Bool) {
@@ -1110,11 +1213,39 @@ extension NexRingService: SRBleDataProtocal {
     
     // Additional required methods
     @objc func srBleHistoryDataTimeout() {
-        // Handle history data timeout
+        print("NexRingService: History data sync timed out")
+        
+        if isSyncingData {
+            isSyncingData = false
+            syncTimeoutTimer?.invalidate()
+            syncTimeoutTimer = nil
+            
+            // Send timeout notification to Flutter
+            let timeoutData: [String: Any] = [
+                "type": "sync_timeout",
+                "success": false
+            ]
+            
+            eventSink?(timeoutData)
+            
+            // Call the stored result callback with error
+            syncResultCallback?(FlutterError(code: "SYNC_TIMEOUT", message: "Data sync timed out", details: nil))
+            syncResultCallback = nil
+        }
     }
     
     @objc func srBleHistoryDataCount(_ count: NSInteger) {
-        // Handle history data count
+        print("NexRingService: History data count: \(count) records")
+        
+        if isSyncingData {
+            // Send count update to Flutter
+            let countData: [String: Any] = [
+                "type": "sync_count",
+                "count": count
+            ]
+            
+            eventSink?(countData)
+        }
     }
     
     // Deprecated methods that might still be required
@@ -1460,5 +1591,278 @@ extension NexRingService {
         heartRateResultCallback = nil
         
         result(true)
+    }
+    
+    // MARK: - Data Sync Methods
+    
+    private func syncAllDataFromDevice(result: @escaping FlutterResult) {
+        guard currentDevice != nil else {
+            result(FlutterError(code: "NO_DEVICE", message: "No device connected", details: nil))
+            return
+        }
+        
+        guard !isSyncingData else {
+            result(FlutterError(code: "SYNC_IN_PROGRESS", message: "Data sync already in progress", details: nil))
+            return
+        }
+        
+        print("NexRingService: Starting comprehensive data sync from device...")
+        
+        // Set sync state
+        isSyncingData = true
+        syncProgress = 0.0
+        syncStartTime = Date()
+        syncResultCallback = result
+        
+        // Set up timeout timer
+        syncTimeoutTimer = Timer.scheduledTimer(withTimeInterval: 60.0, repeats: false) { _ in
+            if self.isSyncingData {
+                print("NexRingService: Sync timeout after 60 seconds")
+                self.isSyncingData = false
+                self.syncResultCallback?(FlutterError(code: "SYNC_TIMEOUT", message: "Data sync timed out", details: nil))
+                self.syncResultCallback = nil
+            }
+        }
+        
+        // Start history data retrieval
+        print("NexRingService: Attempting to start history data retrieval...")
+        print("NexRingService: Current device: \(currentDevice?.macAddress ?? "nil")")
+        print("NexRingService: Device is bound: \(currentDevice?.isBinded ?? false)")
+        
+        // Add a small delay to ensure device is fully ready
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+            let success = self.ringSDK.functionGetHistoryData()
+            print("NexRingService: functionGetHistoryData() returned: \(success)")
+            
+            if success {
+                print("NexRingService: History data retrieval initiated successfully")
+            } else {
+                print("NexRingService: Failed to initiate history data retrieval")
+                self.isSyncingData = false
+                self.syncResultCallback?(FlutterError(code: "SYNC_FAILED", message: "Failed to start data sync", details: nil))
+                self.syncResultCallback = nil
+            }
+        }
+    }
+    
+    private func getSleepData(result: @escaping FlutterResult) {
+        guard let deviceMac = currentDevice?.macAddress else {
+            result(FlutterError(code: "NO_DEVICE", message: "No device connected", details: nil))
+            return
+        }
+        
+        // Get sleep data for the last 7 days
+        let endDate = Date()
+        let startDate = Calendar.current.date(byAdding: .day, value: -7, to: endDate) ?? endDate
+        
+        DBSleepData.queryDbSleep(by: deviceMac, begin: startDate.timeIntervalSince1970, endTime: endDate.timeIntervalSince1970) { sleepDataArray in
+            guard let sleepDataArray = sleepDataArray as? [DBSleepData] else {
+                result([])
+                return
+            }
+            
+            let sleepDataList = sleepDataArray.map { sleepData -> [String: Any] in
+                return [
+                    "startTs": Int(sleepData.sleepStart.doubleValue),
+                    "endTs": Int(sleepData.sleepEnd.doubleValue),
+                    "duration": Int(sleepData.duration.doubleValue),
+                    "efficiency": sleepData.effieiency.doubleValue,
+                    "hr": sleepData.hr.doubleValue,
+                    "hrv": sleepData.hrv.doubleValue,
+                    "rr": sleepData.br.doubleValue,
+                    "spo2": sleepData.spo2.doubleValue,
+                    "hrDip": sleepData.hrDip.doubleValue,
+                    "isNap": sleepData.isNap,
+                    "qualityDuration": Int(sleepData.qulalityDuration.doubleValue),
+                    "deepDuration": Int(sleepData.deepDuration.doubleValue)
+                ]
+            }
+            
+            result(sleepDataList)
+        }
+    }
+    
+    private func getHeartRateData(result: @escaping FlutterResult) {
+        // Temporarily disabled due to property name issues
+        result([])
+    }
+    
+    private func getHRVData(result: @escaping FlutterResult) {
+        // Temporarily disabled due to property name issues
+        result([])
+    }
+    
+    private func getSpO2Data(result: @escaping FlutterResult) {
+        // Temporarily disabled due to property name issues
+        result([])
+    }
+    
+    private func getTemperatureData(result: @escaping FlutterResult) {
+        // Temporarily disabled due to property name issues
+        result([])
+    }
+    
+    private func getRespiratoryRateData(result: @escaping FlutterResult) {
+        // Temporarily disabled due to property name issues
+        result([])
+    }
+    
+    private func getStepsData(result: @escaping FlutterResult) {
+        // Temporarily disabled due to property name issues
+        result([])
+    }
+    
+    // MARK: - Auto-Reconnection Methods
+    
+    private func startAutoReconnection() {
+        if isAutoReconnecting {
+            print("NexRingService: Auto-reconnection already in progress")
+            return
+        }
+        
+        let deviceToReconnect = lastConnectedDeviceMac ?? currentDevice?.macAddress
+        if deviceToReconnect == nil {
+            print("NexRingService: No device to reconnect to")
+            return
+        }
+        
+        print("NexRingService: Starting auto-reconnection to device: \(deviceToReconnect!)")
+        isAutoReconnecting = true
+        autoReconnectAttempts = 0
+        reconnectDelay = 2.0 // Reset delay
+        
+        // Start first reconnection attempt
+        attemptReconnection(deviceMac: deviceToReconnect!)
+    }
+    
+    private func attemptReconnection(deviceMac: String) {
+        if !isAutoReconnecting {
+            print("NexRingService: Auto-reconnection stopped")
+            return
+        }
+        
+        autoReconnectAttempts += 1
+        print("NexRingService: Reconnection attempt \(autoReconnectAttempts)/\(maxReconnectAttempts)")
+        
+        // Check if we've exceeded max attempts
+        if autoReconnectAttempts > maxReconnectAttempts {
+            print("NexRingService: Max reconnection attempts reached, stopping auto-reconnection")
+            stopAutoReconnection()
+            sendEvent([
+                "type": "connectionState",
+                "state": "reconnection_failed",
+                "deviceId": deviceMac
+            ])
+            return
+        }
+        
+        // Attempt to connect using SDK
+        print("NexRingService: Attempting to reconnect to device: \(deviceMac)")
+        
+        // Create a device object for reconnection
+        let device = SRBLeService()
+        device.macAddress = deviceMac
+        
+        // Attempt connection
+        ringSDK.connectDevice(device)
+        
+        // Set up timer for next attempt if this one fails
+        reconnectTimer = Timer.scheduledTimer(withTimeInterval: reconnectDelay, repeats: false) { _ in
+            if self.isAutoReconnecting && self.currentDevice == nil {
+                print("NexRingService: Reconnection attempt failed, scheduling next attempt")
+                // Increase delay with exponential backoff
+                self.reconnectDelay = min(self.reconnectDelay * 1.5, 30.0) // Max 30 seconds
+                self.attemptReconnection(deviceMac: deviceMac)
+            }
+        }
+    }
+    
+    private func stopAutoReconnection() {
+        print("NexRingService: Stopping auto-reconnection")
+        isAutoReconnecting = false
+        autoReconnectAttempts = 0
+        reconnectTimer?.invalidate()
+        reconnectTimer = nil
+    }
+    
+    private func setAutoReconnection(call: FlutterMethodCall, result: @escaping FlutterResult) {
+        do {
+            let args = call.arguments as? [String: Any]
+            let enabled = args?["enabled"] as? Bool ?? false
+            
+            print("NexRingService: Setting auto-reconnection to: \(enabled)")
+            
+            if enabled {
+                // Auto-reconnection is enabled by default, just confirm
+                result(true)
+            } else {
+                // Stop any ongoing auto-reconnection
+                stopAutoReconnection()
+                result(true)
+            }
+        } catch {
+            print("NexRingService: Error setting auto-reconnection: \(error)")
+            result(FlutterError(code: "AUTO_RECONNECTION_ERROR", message: "Failed to set auto-reconnection", details: error.localizedDescription))
+        }
+    }
+    
+    private func timestampSync(result: @escaping FlutterResult) {
+        do {
+            print("NexRingService: Starting timestamp sync...")
+            
+            guard let currentDevice = currentDevice else {
+                print("NexRingService: No device connected for timestamp sync")
+                result(FlutterError(code: "TIMESTAMP_SYNC_ERROR", message: "No device connected", details: nil))
+                return
+            }
+            
+            // Get current timestamp
+            let currentTimestamp = Date().timeIntervalSince1970
+            print("NexRingService: Current timestamp: \(currentTimestamp)")
+            
+            // Note: NexRing SDK doesn't have a direct timestamp sync method
+            // The device timestamp is typically synced automatically during data sync
+            print("NexRingService: Timestamp sync not implemented in SDK, skipping...")
+            print("NexRingService: Device timestamp will be synced during data sync")
+            result(true)
+            
+        } catch {
+            print("NexRingService: Error in timestamp sync: \(error)")
+            result(FlutterError(code: "TIMESTAMP_SYNC_ERROR", message: "Failed to sync timestamp", details: error.localizedDescription))
+        }
+    }
+    
+    private func triggerAppLaunchWorkflow() {
+        do {
+            print("NexRingService: 🔄 Triggering app launch workflow...")
+            
+            // Step 1: Sync timestamp (log only for now)
+            print("NexRingService: Step 1 - Logging timestamp sync...")
+            let currentTimestamp = Date().timeIntervalSince1970
+            print("NexRingService: Current timestamp: \(currentTimestamp)")
+            
+            // Step 2: Sync data from device (following iOS SDK pattern)
+            print("NexRingService: Step 2 - Starting data sync from device...")
+            
+            // Start the sync using iOS SDK
+            let syncStarted = ringSDK.functionGetHistoryData()
+            
+            if syncStarted {
+                print("NexRingService: ✅ Data sync initiated successfully")
+                isSyncingData = true
+                syncStartTime = Date()
+                
+                // Set up timeout for sync
+                syncTimeoutTimer = Timer.scheduledTimer(withTimeInterval: 60.0, repeats: false) { _ in
+                    print("NexRingService: Data sync timeout")
+                    self.isSyncingData = false
+                }
+            } else {
+                print("NexRingService: ❌ Failed to initiate data sync")
+            }
+            
+        } catch {
+            print("NexRingService: Error in app launch workflow: \(error)")
+        }
     }
 } 

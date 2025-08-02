@@ -6,6 +6,7 @@ import '../providers/auth_provider.dart';
 import '../providers/bluetooth_provider.dart';
 import '../providers/ios_connection_provider.dart';
 import '../providers/health_provider.dart';
+import '../services/health_service.dart';
 
 import 'auth_screen.dart';
 import 'connect_modal.dart';
@@ -662,11 +663,46 @@ class _DashboardScreenState extends State<DashboardScreen> {
         Row(
           children: [
             Expanded(
-              child: Container(), // Empty space for balance
+              child: _buildHealthActionCard(
+                'Sync Data',
+                'Sync all data from device',
+                Icons.sync,
+                () async {
+                  final healthService = HealthService();
+                  final success = await healthService.syncAllDataFromDevice();
+                  if (success) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Data sync initiated successfully!'),
+                        backgroundColor: Colors.green,
+                      ),
+                    );
+                  } else {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Failed to sync data. Please try again.'),
+                        backgroundColor: Colors.red,
+                      ),
+                    );
+                  }
+                },
+              ),
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: Container(), // Empty space for balance
+              child: _buildHealthActionCard(
+                'Health History',
+                'View detailed health data',
+                Icons.history,
+                () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => const HealthHistoryScreen(),
+                    ),
+                  );
+                },
+              ),
             ),
           ],
         ),
