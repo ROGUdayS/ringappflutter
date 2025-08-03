@@ -44,6 +44,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
     private lateinit var stateChannel: EventChannel
     private lateinit var scanChannel: EventChannel
     private lateinit var connectionChannel: EventChannel
+    private lateinit var nexringEventsChannel: EventChannel
 
     private var bluetoothAdapter: BluetoothAdapter? = null
     private var bluetoothLeScanner: BluetoothLeScanner? = null
@@ -84,6 +85,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
     private var stateEventSink: EventChannel.EventSink? = null
     private var scanEventSink: EventChannel.EventSink? = null
     private var connectionEventSink: EventChannel.EventSink? = null
+    private var nexringEventsEventSink: EventChannel.EventSink? = null
     
     // Auto-reconnection properties
     private var isAutoReconnecting = false
@@ -108,6 +110,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
         private const val STATE_CHANNEL = "bluetooth_state"
         private const val SCAN_CHANNEL = "bluetooth_scan"
         private const val CONNECTION_CHANNEL = "bluetooth_connection"
+        private const val NEXRING_EVENTS_CHANNEL = "nexring_events"
         
         private const val REQUEST_ENABLE_BT = 1
         private const val REQUEST_PERMISSIONS = 2
@@ -143,6 +146,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
         stateChannel.setStreamHandler(null)
         scanChannel.setStreamHandler(null)
         connectionChannel.setStreamHandler(null)
+        nexringEventsChannel.setStreamHandler(null)
         
         // Clean up Bluetooth connections
         disconnectGatt()
@@ -206,6 +210,19 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
 
             override fun onCancel(arguments: Any?) {
                 connectionEventSink = null
+            }
+        })
+
+        nexringEventsChannel = EventChannel(messenger, NEXRING_EVENTS_CHANNEL)
+        nexringEventsChannel.setStreamHandler(object : EventChannel.StreamHandler {
+            override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                nexringEventsEventSink = events
+                println("BluetoothPlugin: NexRing events channel listener attached")
+            }
+
+            override fun onCancel(arguments: Any?) {
+                nexringEventsEventSink = null
+                println("BluetoothPlugin: NexRing events channel listener cancelled")
             }
         })
     }
@@ -4564,6 +4581,13 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                 if (!hasReplied) {
                     hasReplied = true
                     println("BluetoothPlugin: Current measurement duration: $duration seconds")
+                    
+                    // Send event to Flutter via nexring_events channel
+                    sendNexRingEvent(mapOf(
+                        "type" to "measurement_duration_get",
+                        "duration" to duration
+                    ))
+                    
                     result.success(duration)
                 }
             }
@@ -4610,6 +4634,13 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                         println("BluetoothPlugin: Measurement duration set successfully to $duration seconds")
                         println("BluetoothPlugin: Device will now automatically take heart rate and temperature measurements every $duration seconds")
                         println("BluetoothPlugin: Data will be stored on device and can be retrieved when connected")
+                        
+                        // Send event to Flutter via nexring_events channel
+                        sendNexRingEvent(mapOf(
+                            "type" to "measurement_duration_set",
+                            "duration" to duration,
+                            "success" to true
+                        ))
                         
                         // Follow demo app pattern: verify after 300ms delay
                         mainHandler.postDelayed({
@@ -4680,6 +4711,15 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             )
             
             println("BluetoothPlugin: SpO2 measurement parameters: $deviceParams")
+            
+            // Send event to Flutter via nexring_events channel
+            sendNexRingEvent(mapOf(
+                "type" to "spo2_interval_get",
+                "enabled" to enabled,
+                "interval" to interval,
+                "autoMeasure" to autoMeasure
+            ))
+            
             result.success(deviceParams)
             
         } catch (e: Exception) {
@@ -4735,6 +4775,14 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                 // TODO: Replace with actual SDK method call
                 // Example: NexRingManager.get().settingsApi().setSpO2MeasurementInterval(interval)
                 
+                // Send event to Flutter via nexring_events channel
+                sendNexRingEvent(mapOf(
+                    "type" to "spo2_interval_set",
+                    "interval" to interval,
+                    "enabled" to enabled,
+                    "success" to true
+                ))
+                
                 result.success(true)
             } else {
                 // Disable SpO2 measurement
@@ -4742,6 +4790,14 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                 
                 // TODO: Replace with actual SDK method call
                 // Example: NexRingManager.get().settingsApi().disableSpO2Measurement()
+                
+                // Send event to Flutter via nexring_events channel
+                sendNexRingEvent(mapOf(
+                    "type" to "spo2_interval_set",
+                    "interval" to 0,
+                    "enabled" to false,
+                    "success" to true
+                ))
                 
                 result.success(true)
             }
@@ -4848,6 +4904,10 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             println("BluetoothPlugin: Error getting temperature history: ${e.message}")
             result.error("TEMPERATURE_HISTORY_ERROR", "Failed to get temperature history", e.message)
         }
+    }
+
+    private fun sendNexRingEvent(eventData: Map<String, Any>) {
+        nexringEventsEventSink?.success(eventData)
     }
     
 }
