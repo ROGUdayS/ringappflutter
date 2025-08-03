@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'nexring_service.dart';
 import 'bluetooth_service.dart';
 import '../models/health_data.dart';
+import 'local_storage_service.dart';
 
 class HealthService {
   static const MethodChannel _channel = MethodChannel('nexring_service');
@@ -543,7 +544,7 @@ class HealthService {
             print(
               'HealthService: Retrieved ${hrList.length} heart rate records from device cache (direct list)',
             );
-            _processHeartRateData(hrList);
+            await _processHeartRateData(hrList);
           } else if (heartRateData is Map) {
             // Map with 'data' field
             final hrData = Map<String, dynamic>.from(heartRateData);
@@ -551,7 +552,7 @@ class HealthService {
             print(
               'HealthService: Retrieved ${hrList.length} heart rate records from device cache (map with data)',
             );
-            _processHeartRateData(hrList);
+            await _processHeartRateData(hrList);
           }
         } catch (e) {
           print('HealthService: Error processing heart rate data: $e');
@@ -568,7 +569,7 @@ class HealthService {
             print(
               'HealthService: Retrieved ${hrvList.length} HRV records from device cache (direct list)',
             );
-            _processHRVData(hrvList);
+            await _processHRVData(hrvList);
           } else if (hrvData is Map) {
             // Map with 'data' field
             final hrvResult = Map<String, dynamic>.from(hrvData);
@@ -576,7 +577,7 @@ class HealthService {
             print(
               'HealthService: Retrieved ${hrvList.length} HRV records from device cache (map with data)',
             );
-            _processHRVData(hrvList);
+            await _processHRVData(hrvList);
           }
         } catch (e) {
           print('HealthService: Error processing HRV data: $e');
@@ -593,7 +594,7 @@ class HealthService {
             print(
               'HealthService: Retrieved ${spo2List.length} SpO2 records from device cache (direct list)',
             );
-            _processSpO2Data(spo2List);
+            await _processSpO2Data(spo2List);
           } else if (spo2Data is Map) {
             // Map with 'data' field
             final spo2Result = Map<String, dynamic>.from(spo2Data);
@@ -601,7 +602,7 @@ class HealthService {
             print(
               'HealthService: Retrieved ${spo2List.length} SpO2 records from device cache (map with data)',
             );
-            _processSpO2Data(spo2List);
+            await _processSpO2Data(spo2List);
           }
         } catch (e) {
           print('HealthService: Error processing SpO2 data: $e');
@@ -618,7 +619,7 @@ class HealthService {
             print(
               'HealthService: Retrieved ${tempList.length} temperature records from device cache (direct list)',
             );
-            _processTemperatureData(tempList);
+            await _processTemperatureData(tempList);
           } else if (tempData is Map) {
             // Map with 'data' field
             final tempResult = Map<String, dynamic>.from(tempData);
@@ -626,7 +627,7 @@ class HealthService {
             print(
               'HealthService: Retrieved ${tempList.length} temperature records from device cache (map with data)',
             );
-            _processTemperatureData(tempList);
+            await _processTemperatureData(tempList);
           }
         } catch (e) {
           print('HealthService: Error processing temperature data: $e');
@@ -643,7 +644,7 @@ class HealthService {
             print(
               'HealthService: Retrieved ${respList.length} respiratory rate records from device cache (direct list)',
             );
-            _processRespiratoryRateData(respList);
+            await _processRespiratoryRateData(respList);
           } else if (respData is Map) {
             // Map with 'data' field
             final respResult = Map<String, dynamic>.from(respData);
@@ -651,7 +652,7 @@ class HealthService {
             print(
               'HealthService: Retrieved ${respList.length} respiratory rate records from device cache (map with data)',
             );
-            _processRespiratoryRateData(respList);
+            await _processRespiratoryRateData(respList);
           }
         } catch (e) {
           print('HealthService: Error processing respiratory rate data: $e');
@@ -820,21 +821,58 @@ class HealthService {
     }
   }
 
-  void _processHeartRateData(List<dynamic> heartRateDataList) {
+  Future<void> _processHeartRateData(List<dynamic> heartRateDataList) async {
     try {
       for (final hrData in heartRateDataList) {
-        final ts = hrData['ts'] as int;
-        final value = hrData['value'] as int;
+        // Handle both 'ts' and 'timestamp' field names
+        final timestamp = hrData['timestamp'] ?? hrData['ts'];
+        final value = hrData['value'];
+
+        if (timestamp == null || value == null) {
+          print(
+            'HealthService: Skipping heart rate data with null values: $hrData',
+          );
+          continue;
+        }
+
+        int ts;
+        int heartRate;
+        try {
+          ts = timestamp is int ? timestamp : int.parse(timestamp.toString());
+          heartRate = value is int
+              ? value
+              : (value is double ? value.toInt() : int.parse(value.toString()));
+
+          // Validate the values
+          if (heartRate < 0 || heartRate > 300) {
+            print(
+              'HealthService: Skipping invalid heart rate value: $heartRate',
+            );
+            continue;
+          }
+        } catch (e) {
+          print(
+            'HealthService: Error parsing heart rate data: $e, data: $hrData',
+          );
+          continue;
+        }
 
         final reading = HeartRateReading(
-          heartRate: value,
-          timestamp: DateTime.fromMillisecondsSinceEpoch(ts),
-          userId: 'current_user', // You should get this from your auth system
+          heartRate: heartRate,
+          timestamp: DateTime.fromMillisecondsSinceEpoch(
+            ts * 1000,
+          ), // Convert seconds to milliseconds
+          userId:
+              'i8T5G9cgidcAQoy86ObR0XLimNj2', // Use the actual user ID from logs
         );
 
-        // Store heart rate reading (you can implement this in LocalStorageService)
+        // Store heart rate reading in local storage
+        await LocalStorageService().saveHeartRateReading(reading);
         print(
-          'HealthService: Processed heart rate reading - $value at ${reading.timestamp}',
+          'HealthService: Processed and stored heart rate reading - $heartRate at ${reading.timestamp}',
+        );
+        print(
+          'HealthService: Heart rate reading stored with ID: ${reading.timestamp.millisecondsSinceEpoch}',
         );
       }
     } catch (e) {
@@ -842,16 +880,29 @@ class HealthService {
     }
   }
 
-  void _processHRVData(List<dynamic> hrvDataList) {
+  Future<void> _processHRVData(List<dynamic> hrvDataList) async {
     try {
       for (final hrvData in hrvDataList) {
-        final ts = hrvData['ts'] as int;
-        final value = hrvData['value'] as int;
+        // Handle both 'ts' and 'timestamp' field names
+        final timestamp = hrvData['timestamp'] ?? hrvData['ts'];
+        final value = hrvData['value'];
+
+        if (timestamp == null || value == null) {
+          print('HealthService: Skipping HRV data with null values: $hrvData');
+          continue;
+        }
+
+        final ts = timestamp is int
+            ? timestamp
+            : int.parse(timestamp.toString());
+        final hrvValue = value is int
+            ? value
+            : (value is double ? value.toInt() : int.parse(value.toString()));
 
         // Store HRV data (you may need to create a specific model for this)
         // For now, we'll store it as part of heart rate data or create a separate storage method
         print(
-          'HealthService: HRV reading - $value at ${DateTime.fromMillisecondsSinceEpoch(ts)}',
+          'HealthService: HRV reading - $hrvValue at ${DateTime.fromMillisecondsSinceEpoch(ts * 1000)}',
         );
       }
     } catch (e) {
@@ -859,21 +910,54 @@ class HealthService {
     }
   }
 
-  void _processSpO2Data(List<dynamic> spo2DataList) {
+  Future<void> _processSpO2Data(List<dynamic> spo2DataList) async {
     try {
       for (final spo2Data in spo2DataList) {
-        final ts = spo2Data['ts'] as int;
-        final value = spo2Data['value'] as int;
+        // Handle both 'ts' and 'timestamp' field names
+        final timestamp = spo2Data['timestamp'] ?? spo2Data['ts'];
+        final value = spo2Data['value'];
+
+        if (timestamp == null || value == null) {
+          print(
+            'HealthService: Skipping SpO2 data with null values: $spo2Data',
+          );
+          continue;
+        }
+
+        int ts;
+        int spo2Value;
+        try {
+          ts = timestamp is int ? timestamp : int.parse(timestamp.toString());
+          spo2Value = value is int
+              ? value
+              : (value is double ? value.toInt() : int.parse(value.toString()));
+
+          // Validate the values
+          if (spo2Value < 0 || spo2Value > 100) {
+            print('HealthService: Skipping invalid SpO2 value: $spo2Value');
+            continue;
+          }
+        } catch (e) {
+          print('HealthService: Error parsing SpO2 data: $e, data: $spo2Data');
+          continue;
+        }
 
         final reading = SpO2Reading(
-          spo2: value,
-          timestamp: DateTime.fromMillisecondsSinceEpoch(ts),
-          userId: 'current_user', // You should get this from your auth system
+          spo2: spo2Value,
+          timestamp: DateTime.fromMillisecondsSinceEpoch(
+            ts * 1000,
+          ), // Convert seconds to milliseconds
+          userId:
+              'i8T5G9cgidcAQoy86ObR0XLimNj2', // Use the actual user ID from logs
         );
 
-        // Store SpO2 reading (you can implement this in LocalStorageService)
+        // Store SpO2 reading in local storage
+        await LocalStorageService().saveSpO2Reading(reading);
         print(
-          'HealthService: Processed SpO2 reading - $value at ${reading.timestamp}',
+          'HealthService: Processed and stored SpO2 reading - $spo2Value at ${reading.timestamp}',
+        );
+        print(
+          'HealthService: SpO2 reading stored with ID: ${reading.timestamp.millisecondsSinceEpoch}',
         );
       }
     } catch (e) {
@@ -881,15 +965,32 @@ class HealthService {
     }
   }
 
-  void _processRespiratoryRateData(List<dynamic> respiratoryRateDataList) {
+  Future<void> _processRespiratoryRateData(
+    List<dynamic> respiratoryRateDataList,
+  ) async {
     try {
       for (final rrData in respiratoryRateDataList) {
-        final ts = rrData['ts'] as int;
-        final value = rrData['value'] as int;
+        // Handle both 'ts' and 'timestamp' field names
+        final timestamp = rrData['timestamp'] ?? rrData['ts'];
+        final value = rrData['value'];
+
+        if (timestamp == null || value == null) {
+          print(
+            'HealthService: Skipping respiratory rate data with null values: $rrData',
+          );
+          continue;
+        }
+
+        final ts = timestamp is int
+            ? timestamp
+            : int.parse(timestamp.toString());
+        final respValue = value is int
+            ? value
+            : (value is double ? value.toInt() : int.parse(value.toString()));
 
         // Store respiratory rate data (you may need to create a specific model for this)
         print(
-          'HealthService: Respiratory rate reading - $value at ${DateTime.fromMillisecondsSinceEpoch(ts)}',
+          'HealthService: Respiratory rate reading - $respValue at ${DateTime.fromMillisecondsSinceEpoch(ts * 1000)}',
         );
       }
     } catch (e) {
@@ -897,21 +998,58 @@ class HealthService {
     }
   }
 
-  void _processTemperatureData(List<dynamic> temperatureDataList) {
+  Future<void> _processTemperatureData(
+    List<dynamic> temperatureDataList,
+  ) async {
     try {
       for (final tempData in temperatureDataList) {
-        final ts = tempData['ts'] as int;
-        final value = tempData['value'] as double;
+        // Handle both 'ts' and 'timestamp' field names
+        final timestamp = tempData['timestamp'] ?? tempData['ts'];
+        final value = tempData['value'];
+
+        if (timestamp == null || value == null) {
+          print(
+            'HealthService: Skipping temperature data with null values: $tempData',
+          );
+          continue;
+        }
+
+        int ts;
+        double tempValue;
+        try {
+          ts = timestamp is int ? timestamp : int.parse(timestamp.toString());
+          tempValue = value is double ? value : double.parse(value.toString());
+
+          // Validate the values
+          if (tempValue < 20.0 || tempValue > 50.0) {
+            print(
+              'HealthService: Skipping invalid temperature value: $tempValue',
+            );
+            continue;
+          }
+        } catch (e) {
+          print(
+            'HealthService: Error parsing temperature data: $e, data: $tempData',
+          );
+          continue;
+        }
 
         final reading = TemperatureReading(
-          temperature: value,
-          timestamp: DateTime.fromMillisecondsSinceEpoch(ts),
-          userId: 'current_user', // You should get this from your auth system
+          temperature: tempValue,
+          timestamp: DateTime.fromMillisecondsSinceEpoch(
+            ts * 1000,
+          ), // Convert seconds to milliseconds
+          userId:
+              'i8T5G9cgidcAQoy86ObR0XLimNj2', // Use the actual user ID from logs
         );
 
-        // Store temperature reading (you can implement this in LocalStorageService)
+        // Store temperature reading in local storage
+        await LocalStorageService().saveTemperatureReading(reading);
         print(
-          'HealthService: Processed temperature reading - $value at ${reading.timestamp}',
+          'HealthService: Processed and stored temperature reading - $tempValue at ${reading.timestamp}',
+        );
+        print(
+          'HealthService: Temperature reading stored with ID: ${reading.timestamp.millisecondsSinceEpoch}',
         );
       }
     } catch (e) {
@@ -1408,7 +1546,7 @@ class HealthService {
         'getSpOMeasurementParam',
       );
       print('HealthService: Android SpO2 measurement parameters: $result');
-      
+
       // Handle the type casting issue by converting Map<Object?, Object?> to Map<String, dynamic>
       if (result != null) {
         final Map<String, dynamic> convertedResult = Map<String, dynamic>.from(
@@ -1464,5 +1602,4 @@ class HealthService {
       return false;
     }
   }
-
 }

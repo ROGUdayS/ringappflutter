@@ -542,9 +542,15 @@ class HealthProvider extends ChangeNotifier {
     if (_currentUserId == null) return;
 
     try {
+      print(
+        'HealthProvider: Loading temperature history from storage for user: $_currentUserId',
+      );
       _temperatureHistory = await _storageService.getTemperatureReadings(
         _currentUserId!,
         limit: 50,
+      );
+      print(
+        'HealthProvider: Loaded ${_temperatureHistory.length} temperature readings from storage',
       );
       notifyListeners();
     } catch (e) {
@@ -558,9 +564,15 @@ class HealthProvider extends ChangeNotifier {
     if (_currentUserId == null) return;
 
     try {
+      print(
+        'HealthProvider: Loading SpO2 history from storage for user: $_currentUserId',
+      );
       _spo2History = await _storageService.getSpO2Readings(
         _currentUserId!,
         limit: 50,
+      );
+      print(
+        'HealthProvider: Loaded ${_spo2History.length} SpO2 readings from storage',
       );
       notifyListeners();
     } catch (e) {
@@ -574,9 +586,15 @@ class HealthProvider extends ChangeNotifier {
     if (_currentUserId == null) return;
 
     try {
+      print(
+        'HealthProvider: Loading heart rate history from storage for user: $_currentUserId',
+      );
       _heartRateHistory = await _storageService.getHeartRateReadings(
         _currentUserId!,
         limit: 50,
+      );
+      print(
+        'HealthProvider: Loaded ${_heartRateHistory.length} heart rate readings from storage',
       );
       notifyListeners();
     } catch (e) {

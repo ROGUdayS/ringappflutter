@@ -1754,33 +1754,166 @@ extension NexRingService {
     }
     
     private func getHeartRateData(result: @escaping FlutterResult) {
-        // Temporarily disabled due to property name issues
-        result([])
+        guard let deviceMac = currentDevice?.macAddress else {
+            result(FlutterError(code: "NO_DEVICE", message: "No device connected", details: nil))
+            return
+        }
+        
+        // Get heart rate data for the last 7 days
+        let endDate = Date()
+        let startDate = Calendar.current.date(byAdding: .day, value: -7, to: endDate) ?? endDate
+        
+        DBHeartRate.query(by: deviceMac, begin: startDate, end: endDate, orderBeTimeDesc: false) { results, maxHr, minHr, avgHr in
+            guard let results = results as? [DBHeartRate] else {
+                result([])
+                return
+            }
+            
+            let heartRateList = results.map { hrData -> [String: Any] in
+                return [
+                    "timestamp": Int(hrData.time.timeIntervalSince1970),
+                    "value": hrData.value.doubleValue
+                ]
+            }
+            
+            result(heartRateList)
+        }
     }
     
     private func getHRVData(result: @escaping FlutterResult) {
-        // Temporarily disabled due to property name issues
-        result([])
+        guard let deviceMac = currentDevice?.macAddress else {
+            result(FlutterError(code: "NO_DEVICE", message: "No device connected", details: nil))
+            return
+        }
+        
+        // Get HRV data for the last 7 days
+        let endDate = Date()
+        let startDate = Calendar.current.date(byAdding: .day, value: -7, to: endDate) ?? endDate
+        
+        DBHrv.query(by: deviceMac, begin: startDate, end: endDate, orderBeTimeDesc: false) { results, maxHrv, minHrv, avgHrv in
+            guard let results = results as? [DBHrv] else {
+                result([])
+                return
+            }
+            
+            let hrvList = results.map { hrvData -> [String: Any] in
+                return [
+                    "timestamp": Int(hrvData.time.timeIntervalSince1970),
+                    "value": hrvData.value.doubleValue
+                ]
+            }
+            
+            result(hrvList)
+        }
     }
     
     private func getSpO2Data(result: @escaping FlutterResult) {
-        // Temporarily disabled due to property name issues
-        result([])
+        guard let deviceMac = currentDevice?.macAddress else {
+            result(FlutterError(code: "NO_DEVICE", message: "No device connected", details: nil))
+            return
+        }
+        
+        // Get SpO2 data for the last 7 days
+        let endDate = Date()
+        let startDate = Calendar.current.date(byAdding: .day, value: -7, to: endDate) ?? endDate
+        
+        DBOxygen.query(deviceMac, begin: startDate.timeIntervalSince1970, end: endDate.timeIntervalSince1970, desc: false) { results in
+            guard let results = results as? [DBOxygen] else {
+                result([])
+                return
+            }
+            
+            let spo2List = results.map { spo2Data -> [String: Any] in
+                return [
+                    "timestamp": Int(spo2Data.time.timeIntervalSince1970),
+                    "value": spo2Data.value.doubleValue
+                ]
+            }
+            
+            result(spo2List)
+        }
     }
     
     private func getTemperatureData(result: @escaping FlutterResult) {
-        // Temporarily disabled due to property name issues
-        result([])
+        guard let deviceMac = currentDevice?.macAddress else {
+            result(FlutterError(code: "NO_DEVICE", message: "No device connected", details: nil))
+            return
+        }
+        
+        // Get temperature data for the last 7 days
+        let endDate = Date()
+        let startDate = Calendar.current.date(byAdding: .day, value: -7, to: endDate) ?? endDate
+        
+        DBThermemoter.query(by: deviceMac, begin: startDate, end: endDate, orderBeTimeDesc: false) { results, maxTemp, minTemp, avgTemp in
+            guard let results = results as? [DBThermemoter] else {
+                result([])
+                return
+            }
+            
+            let tempList = results.map { tempData -> [String: Any] in
+                return [
+                    "timestamp": Int(tempData.time.timeIntervalSince1970),
+                    "value": tempData.value.doubleValue
+                ]
+            }
+            
+            result(tempList)
+        }
     }
     
     private func getRespiratoryRateData(result: @escaping FlutterResult) {
-        // Temporarily disabled due to property name issues
-        result([])
+        guard let deviceMac = currentDevice?.macAddress else {
+            result(FlutterError(code: "NO_DEVICE", message: "No device connected", details: nil))
+            return
+        }
+        
+        // Get respiratory rate data for the last 7 days
+        let endDate = Date()
+        let startDate = Calendar.current.date(byAdding: .day, value: -7, to: endDate) ?? endDate
+        
+        DBRespiratory.query(deviceMac, begin: startDate.timeIntervalSince1970, end: endDate.timeIntervalSince1970, desc: false) { results in
+            guard let results = results as? [DBRespiratory] else {
+                result([])
+                return
+            }
+            
+            let respList = results.map { respData -> [String: Any] in
+                return [
+                    "timestamp": Int(respData.time.timeIntervalSince1970),
+                    "value": respData.value.doubleValue
+                ]
+            }
+            
+            result(respList)
+        }
     }
     
     private func getStepsData(result: @escaping FlutterResult) {
-        // Temporarily disabled due to property name issues
-        result([])
+        guard let deviceMac = currentDevice?.macAddress else {
+            result(FlutterError(code: "NO_DEVICE", message: "No device connected", details: nil))
+            return
+        }
+        
+        // Get steps data for the last 7 days
+        let endDate = Date()
+        let startDate = Calendar.current.date(byAdding: .day, value: -7, to: endDate) ?? endDate
+        
+        DBSteps.query(by: deviceMac, begin: startDate, end: endDate, orderBeTimeDesc: false) { results in
+            guard let results = results as? [DBSteps] else {
+                result([])
+                return
+            }
+            
+            let stepsList = results.map { stepsData -> [String: Any] in
+                return [
+                    "timestamp": Int(stepsData.time.timeIntervalSince1970),
+                    "value": stepsData.value.doubleValue,
+                    "motion": stepsData.motion.doubleValue
+                ]
+            }
+            
+            result(stepsList)
+        }
     }
     
     // MARK: - Auto-Reconnection Methods

@@ -153,6 +153,12 @@ class LocalStorageService {
   Future<void> saveHeartRateReading(HeartRateReading reading) async {
     if (_database == null) await initialize();
 
+    print(
+      'LocalStorageService: Saving heart rate reading for user: ${reading.userId}',
+    );
+    print('LocalStorageService: Heart rate value: ${reading.heartRate}');
+    print('LocalStorageService: Timestamp: ${reading.timestamp}');
+
     await _database!.insert('heart_rate_readings', {
       'user_id': reading.userId,
       'timestamp': reading.timestamp.toIso8601String(),
@@ -161,6 +167,7 @@ class LocalStorageService {
       'created_at': DateTime.now().toIso8601String(),
     });
 
+    print('LocalStorageService: Heart rate reading saved successfully');
     await _updateUserProfile(reading.userId, reading.deviceId);
   }
 
@@ -272,6 +279,9 @@ class LocalStorageService {
   }) async {
     if (_database == null) await initialize();
 
+    print('LocalStorageService: Getting heart rate readings for user: $userId');
+    print('LocalStorageService: Start date: $startDate, End date: $endDate');
+
     String whereClause = 'user_id = ?';
     List<dynamic> whereArgs = [userId];
 
@@ -285,12 +295,18 @@ class LocalStorageService {
       whereArgs.add(endDate.toIso8601String());
     }
 
+    print('LocalStorageService: Query: $whereClause with args: $whereArgs');
+
     final List<Map<String, dynamic>> maps = await _database!.query(
       'heart_rate_readings',
       where: whereClause,
       whereArgs: whereArgs,
       orderBy: 'timestamp DESC',
       limit: limit,
+    );
+
+    print(
+      'LocalStorageService: Found ${maps.length} heart rate readings in database',
     );
 
     return List.generate(maps.length, (i) {
