@@ -93,6 +93,11 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
     private var reconnectHandler: Handler? = null
     private var reconnectRunnable: Runnable? = null
     private var lastConnectedDevice: String? = null
+    private var retrieveDataInProgress = false
+    private var hasRepliedToSync = false
+
+    // Health measurement interval properties
+    private var currentMeasurementInterval: Long = 600 // Default 10 minutes in seconds
 
     companion object {
         private const val METHOD_CHANNEL = "bluetooth_service"
@@ -254,6 +259,12 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                 timestampSync(result)
             }
             "setAutoReconnection" -> setAutoReconnection(call, result)
+            "getHealthMeasurementDuration" -> getHealthMeasurementDuration(result)
+            "setHealthMeasurementDuration" -> setHealthMeasurementDuration(call.arguments as Int, result)
+            "getSpOMeasurementParam" -> getSpOMeasurementParam(result)
+            "setSpOMeasurementParam" -> setSpOMeasurementParam(call, result)
+            "getHeartRateHistory" -> getHeartRateHistory(call, result)
+            "getTemperatureHistory" -> getTemperatureHistory(call, result)
             else -> result.notImplemented()
         }
     }
@@ -806,6 +817,9 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                                     // Only send connected state after successful SDK setup
                                     println("BluetoothPlugin: SDK setup complete, sending connected state")
                                     sendConnectionState("connected")
+                                    
+                                    // Note: PPG listener is already set up in the class implementation
+                                    println("BluetoothPlugin: PPG readings listener already set up in class")
                                     
                                     // Trigger app launch workflow after SDK is ready (equivalent to onBleReady)
                                     triggerAppLaunchWorkflow()
@@ -2582,90 +2596,88 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
         println("BluetoothPlugin: PPG reading callback - State: $state, SpO2: $spo2, HR: $heartRate, HRV: $hrv")
         
         mainHandler.post {
-            // Early exit if no measurements are pending (prevents processing callbacks after completion)
-            if (!isMeasuringSpO2 && !isMeasuringHeartRate) {
-                println("BluetoothPlugin: No measurements pending, ignoring callback")
-                return@post
-            }
-            
             // Check if we have valid readings (state indicates valid data)
             if (state == STATE_TAKING_READINGS_VALID) {
-                println("BluetoothPlugin: Valid PPG readings received - STOPPING AGGRESSIVELY")
-                
-                // AGGRESSIVELY stop PPG readings to prevent more callbacks
-                val healthApi = NexRingManager.get().healthApi()
-                try {
-                    // Try to stop multiple times to ensure it works
-                    repeat(3) { attempt ->
-                        if (healthApi.isTakingPPGReadings()) {
-                            healthApi.cancelTakePPGReadings()
-                            println("BluetoothPlugin: PPG readings cancel attempt ${attempt + 1}")
-                            Thread.sleep(100) // Small delay between attempts
+                // Handle one-time measurements only (no interval-based handling)
+                if (isMeasuringSpO2 || isMeasuringHeartRate) {
+                    println("BluetoothPlugin: Valid PPG readings received - STOPPING AGGRESSIVELY")
+                    
+                    // AGGRESSIVELY stop PPG readings to prevent more callbacks
+                    val healthApi = NexRingManager.get().healthApi()
+                    try {
+                        // Try to stop multiple times to ensure it works
+                        repeat(3) { attempt ->
+                            if (healthApi.isTakingPPGReadings()) {
+                                healthApi.cancelTakePPGReadings()
+                                println("BluetoothPlugin: PPG readings cancel attempt ${attempt + 1}")
+                                Thread.sleep(100) // Small delay between attempts
+                            }
                         }
+                        
+                        // Clear the listener to completely stop callbacks
+                        healthApi.setOnPGReadingsListener(null)
+                        println("BluetoothPlugin: PPG listener cleared aggressively")
+                        
+                        // Final check
+                        if (healthApi.isTakingPPGReadings()) {
+                            println("BluetoothPlugin: WARNING: PPG readings still active after aggressive stop")
+                        } else {
+                            println("BluetoothPlugin: PPG readings successfully stopped after valid result")
+                        }
+                    } catch (e: Exception) {
+                        println("BluetoothPlugin: Error stopping PPG readings aggressively: ${e.message}")
                     }
                     
-                    // Clear the listener to completely stop callbacks
-                    healthApi.setOnPGReadingsListener(null)
-                    println("BluetoothPlugin: PPG listener cleared aggressively")
-                    
-                    // Final check
-                    if (healthApi.isTakingPPGReadings()) {
-                        println("BluetoothPlugin: WARNING: PPG readings still active after aggressive stop")
-                    } else {
-                        println("BluetoothPlugin: PPG readings successfully stopped after valid result")
-                    }
-                } catch (e: Exception) {
-                    println("BluetoothPlugin: Error stopping PPG readings aggressively: ${e.message}")
-                }
-                
-                // Handle SpO2 result if we have a pending callback
-                // SpO2 measurement calls takePPGReadings(false) which provides both SpO2 and heart rate
-                if (isMeasuringSpO2 && pendingSpO2Result != null) {
-                    println("BluetoothPlugin: Processing SpO2 measurement result...")
-                    
-                    // Cancel the timeout since we got a result
-                    spo2TimeoutRunnable?.let { 
-                        mainHandler.removeCallbacks(it)
-                        spo2TimeoutRunnable = null
-                        println("BluetoothPlugin: SpO2 timeout cancelled - got result")
-                    }
-                    
-                    if (spo2 != null) {
-                        println("BluetoothPlugin: Returning real SpO2 measurement: $spo2%")
-                        pendingSpO2Result?.success(spo2)
-                    } else {
-                        println("BluetoothPlugin: SpO2 measurement returned null - this shouldn't happen with takePPGReadings(false)")
-                        pendingSpO2Result?.error("SPO2_ERROR", "SpO2 measurement returned null value", null)
+                    // Handle SpO2 result if we have a pending callback
+                    if (isMeasuringSpO2 && pendingSpO2Result != null) {
+                        println("BluetoothPlugin: Processing SpO2 measurement result...")
+                        
+                        // Cancel the timeout since we got a result
+                        spo2TimeoutRunnable?.let { 
+                            mainHandler.removeCallbacks(it)
+                            spo2TimeoutRunnable = null
+                            println("BluetoothPlugin: SpO2 timeout cancelled - got result")
+                        }
+                        
+                        if (spo2 != null) {
+                            println("BluetoothPlugin: Returning real SpO2 measurement: $spo2%")
+                            pendingSpO2Result?.success(spo2)
+                        } else {
+                            println("BluetoothPlugin: SpO2 measurement returned null - this shouldn't happen with takePPGReadings(false)")
+                            pendingSpO2Result?.error("SPO2_ERROR", "SpO2 measurement returned null value", null)
+                        }
+                        
+                        // Clear the pending result and flag
+                        pendingSpO2Result = null
+                        isMeasuringSpO2 = false
+                        println("BluetoothPlugin: SpO2 measurement complete, flags cleared")
+                        return@post // Exit early to prevent processing heart rate logic
                     }
                     
-                    // Clear the pending result and flag
-                    pendingSpO2Result = null
-                    isMeasuringSpO2 = false
-                    println("BluetoothPlugin: SpO2 measurement complete, flags cleared")
-                    return@post // Exit early to prevent processing heart rate logic
-                }
-                
-                // Handle heart rate result if we have a pending callback
-                // Heart rate measurement calls takePPGReadings(true) which provides only heart rate (spo2 will be null)
-                if (isMeasuringHeartRate && pendingHeartRateResult != null) {
-                    println("BluetoothPlugin: Processing heart rate measurement result...")
-                    
-                    // Cancel the timeout since we got a result
-                    heartRateTimeoutRunnable?.let { 
-                        mainHandler.removeCallbacks(it)
-                        heartRateTimeoutRunnable = null
-                        println("BluetoothPlugin: Heart rate timeout cancelled - got result")
+                    // Handle heart rate result if we have a pending callback
+                    if (isMeasuringHeartRate && pendingHeartRateResult != null) {
+                        println("BluetoothPlugin: Processing heart rate measurement result...")
+                        
+                        // Cancel the timeout since we got a result
+                        heartRateTimeoutRunnable?.let { 
+                            mainHandler.removeCallbacks(it)
+                            heartRateTimeoutRunnable = null
+                            println("BluetoothPlugin: Heart rate timeout cancelled - got result")
+                        }
+                        
+                        println("BluetoothPlugin: Returning real heart rate measurement: $heartRate BPM")
+                        println("BluetoothPlugin: Note: SpO2 is null as expected for heart-rate-only measurement: $spo2")
+                        pendingHeartRateResult?.success(heartRate)
+                        
+                        // Clear the pending result and flag
+                        pendingHeartRateResult = null
+                        isMeasuringHeartRate = false
+                        println("BluetoothPlugin: Heart rate measurement complete, flags cleared")
+                        return@post // Exit early
                     }
-                    
-                    println("BluetoothPlugin: Returning real heart rate measurement: $heartRate BPM")
-                    println("BluetoothPlugin: Note: SpO2 is null as expected for heart-rate-only measurement: $spo2")
-                    pendingHeartRateResult?.success(heartRate)
-                    
-                    // Clear the pending result and flag
-                    pendingHeartRateResult = null
-                    isMeasuringHeartRate = false
-                    println("BluetoothPlugin: Heart rate measurement complete, flags cleared")
-                    return@post // Exit early
+                } else {
+                    // No interval-based measurements - device handles this automatically
+                    println("BluetoothPlugin: PPG reading received but no pending measurement - ignoring")
                 }
             } else {
                 println("BluetoothPlugin: PPG readings state not valid yet: $state")
@@ -3652,7 +3664,9 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                             
                             mainHandler.post {
                                 // After sync completes, retrieve additional data and send to Flutter
-                                retrieveAndSendAllDataToFlutter(result)
+                                if (!retrieveDataInProgress) {
+                                    retrieveAndSendAllDataToFlutter(result)
+                                }
                             }
                         }
                     }
@@ -3673,7 +3687,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             
             // Set a timeout in case sync doesn't complete
             mainHandler.postDelayed({
-                if (!syncCompleted && !syncError) {
+                if (!syncCompleted && !syncError && !retrieveDataInProgress) {
                     println("BluetoothPlugin: Sync timeout, assuming completion")
                     mainHandler.post {
                         retrieveAndSendAllDataToFlutter(result)
@@ -3688,18 +3702,37 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
     }
     
     private fun retrieveAndSendAllDataToFlutter(result: Result) {
+        // Use atomic boolean to prevent multiple replies across threads
+        if (retrieveDataInProgress) {
+            println("BluetoothPlugin: Data retrieval already in progress, skipping")
+            if (!hasRepliedToSync) {
+                hasRepliedToSync = true
+                result.success(false)
+            }
+            return
+        }
+        retrieveDataInProgress = true
+        hasRepliedToSync = false // Reset for new operation
+        
         try {
             println("BluetoothPlugin: Retrieving all data after sync completion...")
             
             val deviceMac = connectedDevice ?: ""
             val today = Calendar.getInstance()
-            val todayStart = Calendar.getInstance().apply {
+            // Get data from the last 7 days to ensure we capture all readings
+            val weekStart = Calendar.getInstance().apply {
+                add(Calendar.DAY_OF_YEAR, -7)
                 set(Calendar.HOUR_OF_DAY, 0)
                 set(Calendar.MINUTE, 0)
                 set(Calendar.SECOND, 0)
                 set(Calendar.MILLISECOND, 0)
             }.timeInMillis
-            val todayEnd = todayStart + (24 * 60 * 60 * 1000) - 1
+            val todayEnd = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, 23)
+                set(Calendar.MINUTE, 59)
+                set(Calendar.SECOND, 59)
+                set(Calendar.MILLISECOND, 999)
+            }.timeInMillis
             
             // Get day count
             NexRingManager.get().sleepApi().getDayCount(deviceMac) { dayCount ->
@@ -3717,24 +3750,24 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                         NexRingManager.get().sleepApi().getSleepDataByDate(deviceMac, today) { sleepData ->
                             println("BluetoothPlugin: Sleep data count: ${sleepData?.size ?: 0}")
                             
-                            // Get heart rate data for today
-                            NexRingManager.get().sleepApi().getHrList(deviceMac, todayStart, todayEnd) { hrData ->
+                            // Get heart rate data for the last 7 days
+                            NexRingManager.get().sleepApi().getHrList(deviceMac, weekStart, todayEnd) { hrData ->
                                 println("BluetoothPlugin: Heart rate data count: ${hrData?.second?.size ?: 0}")
                                 
-                                // Get HRV data for today
-                                NexRingManager.get().sleepApi().getHrvList(deviceMac, todayStart, todayEnd) { hrvData ->
+                                // Get HRV data for the last 7 days
+                                NexRingManager.get().sleepApi().getHrvList(deviceMac, weekStart, todayEnd) { hrvData ->
                                     println("BluetoothPlugin: HRV data count: ${hrvData?.second?.size ?: 0}")
                                     
-                                    // Get SpO2 data for today
-                                    NexRingManager.get().sleepApi().getSpo2List(deviceMac, todayStart, todayEnd) { spo2Data ->
+                                    // Get SpO2 data for the last 7 days
+                                    NexRingManager.get().sleepApi().getSpo2List(deviceMac, weekStart, todayEnd) { spo2Data ->
                                         println("BluetoothPlugin: SpO2 data count: ${spo2Data?.size ?: 0}")
                                         
-                                        // Get respiratory rate data for today
-                                        NexRingManager.get().sleepApi().getRRList(deviceMac, todayStart, todayEnd) { rrData ->
+                                        // Get respiratory rate data for the last 7 days
+                                        NexRingManager.get().sleepApi().getRRList(deviceMac, weekStart, todayEnd) { rrData ->
                                             println("BluetoothPlugin: Respiratory rate data count: ${rrData?.size ?: 0}")
                                             
-                                            // Get finger temperature data for today
-                                            NexRingManager.get().sleepApi().getFingerTemperatureList(deviceMac, todayStart, todayEnd) { tempData ->
+                                            // Get finger temperature data for the last 7 days
+                                            NexRingManager.get().sleepApi().getFingerTemperatureList(deviceMac, weekStart, todayEnd) { tempData ->
                                                 println("BluetoothPlugin: Temperature data count: ${tempData?.second?.size ?: 0}")
                                                 
                                                 // Build comprehensive data payload
@@ -3776,41 +3809,46 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                                                 
                                                 // Add heart rate data
                                                 payload["heartRateData"] = hrData?.second?.map { hr ->
+                                                    println("BluetoothPlugin: Raw HR data from device - Value: ${hr.value}, Timestamp: ${hr.ts} (${Date(hr.ts)})")
                                                     mapOf(
-                                                        "ts" to hr.ts,
-                                                        "value" to hr.value
+                                                        "hr" to hr.value,
+                                                        "timeStamp" to hr.ts
                                                     )
                                                 } ?: emptyList<Map<String, Any>>()
                                                 
                                                 // Add HRV data
                                                 payload["hrvData"] = hrvData?.second?.map { hrv ->
+                                                    println("BluetoothPlugin: Raw HRV data from device - Value: ${hrv.value}, Timestamp: ${hrv.ts} (${Date(hrv.ts)})")
                                                     mapOf(
-                                                        "ts" to hrv.ts,
-                                                        "value" to hrv.value
+                                                        "hrv" to hrv.value,
+                                                        "timeStamp" to hrv.ts
                                                     )
                                                 } ?: emptyList<Map<String, Any>>()
                                                 
                                                 // Add SpO2 data
                                                 payload["spo2Data"] = spo2Data?.map { spo2 ->
+                                                    println("BluetoothPlugin: Raw SpO2 data from device - Value: ${spo2.value}, Timestamp: ${spo2.ts} (${Date(spo2.ts)})")
                                                     mapOf(
-                                                        "ts" to spo2.ts,
-                                                        "value" to spo2.value
+                                                        "spo2" to spo2.value,
+                                                        "timeStamp" to spo2.ts
                                                     )
                                                 } ?: emptyList<Map<String, Any>>()
                                                 
                                                 // Add respiratory rate data
                                                 payload["respiratoryRateData"] = rrData?.map { rr ->
+                                                    println("BluetoothPlugin: Raw RR data from device - Value: ${rr.value}, Timestamp: ${rr.ts} (${Date(rr.ts)})")
                                                     mapOf(
-                                                        "ts" to rr.ts,
-                                                        "value" to rr.value
+                                                        "rr" to rr.value,
+                                                        "timeStamp" to rr.ts
                                                     )
                                                 } ?: emptyList<Map<String, Any>>()
                                                 
                                                 // Add temperature data
                                                 payload["temperatureData"] = tempData?.second?.map { temp ->
+                                                    println("BluetoothPlugin: Raw Temp data from device - Value: ${temp.value}, Timestamp: ${temp.ts} (${Date(temp.ts)})")
                                                     mapOf(
-                                                        "ts" to temp.ts,
-                                                        "value" to temp.value
+                                                        "temperature" to temp.value,
+                                                        "timeStamp" to temp.ts
                                                     )
                                                 } ?: emptyList<Map<String, Any>>()
                                                 
@@ -3842,7 +3880,11 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                                                 // Send comprehensive data to Flutter
                                                 mainHandler.post {
                                                     methodChannel.invokeMethod("onComprehensiveDataReceived", payload)
-                                                    result.success(true)
+                                                    if (!hasRepliedToSync) {
+                                                        hasRepliedToSync = true
+                                                        result.success(true)
+                                                    }
+                                                    retrieveDataInProgress = false
                                                 }
                                             }
                                         }
@@ -3856,7 +3898,11 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             
         } catch (e: Exception) {
             println("BluetoothPlugin: Error retrieving data after sync: ${e.message}")
-            result.error("SYNC_ERROR", "Failed to retrieve data after sync", e.message)
+            if (!hasRepliedToSync) {
+                hasRepliedToSync = true
+                result.error("SYNC_ERROR", "Failed to retrieve data after sync", e.message)
+            }
+            retrieveDataInProgress = false
         }
     }
     
@@ -3985,7 +4031,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
     
     private fun timestampSync(result: Result) {
         try {
-            println("BluetoothPlugin: Starting timestamp sync...")
+            println("BluetoothPlugin: Starting timestamp sync with OEM authentication...")
             
             if (connectedDevice == null) {
                 println("BluetoothPlugin: No device connected for timestamp sync")
@@ -3993,15 +4039,46 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                 return
             }
             
-            // Get current timestamp
-            val currentTimestamp = System.currentTimeMillis()
-            println("BluetoothPlugin: Current timestamp: $currentTimestamp")
-            
-            // Note: NexRing SDK doesn't have a direct timestamp sync method
-            // The device timestamp is typically synced automatically during data sync
-            println("BluetoothPlugin: Timestamp sync not implemented in SDK, skipping...")
-            println("BluetoothPlugin: Device timestamp will be synced during data sync")
-            result.success(true)
+            // Step 1: Check OEM authentication status (following demo app pattern)
+            println("BluetoothPlugin: Step 1 - Checking OEM authentication status...")
+            NexRingManager.get().securityApi().checkOemAuthenticationStatus { isAuthenticated ->
+                println("BluetoothPlugin: OEM authentication status: $isAuthenticated")
+                
+                if (isAuthenticated) {
+                    // Step 2: Proceed with timestamp sync
+                    println("BluetoothPlugin: Step 2 - Device already authenticated, proceeding with timestamp sync...")
+                    performTimestampSync(result)
+                } else {
+                    // Step 2: Authenticate OEM first
+                    println("BluetoothPlugin: Step 2 - Device not authenticated, authenticating OEM...")
+                    NexRingManager.get().securityApi().authenticateOem { authResult ->
+                        println("BluetoothPlugin: OEM authentication result: $authResult")
+                        
+                        when (authResult) {
+                            OEM_AUTHENTICATION_SUCCESS -> {
+                                println("BluetoothPlugin: OEM authentication successful, proceeding with timestamp sync...")
+                                performTimestampSync(result)
+                            }
+                            OEM_AUTHENTICATION_FAILED_FOR_CHECK_R2 -> {
+                                println("BluetoothPlugin: OEM authentication failed - CHECK_R2")
+                                result.error("TIMESTAMP_SYNC_ERROR", "OEM authentication failed", "CHECK_R2")
+                            }
+                            OEM_AUTHENTICATION_FAILED_FOR_DECRYPT -> {
+                                println("BluetoothPlugin: OEM authentication failed - DECRYPT")
+                                result.error("TIMESTAMP_SYNC_ERROR", "OEM authentication failed", "DECRYPT")
+                            }
+                            OEM_AUTHENTICATION_FAILED_FOR_SN_NULL -> {
+                                println("BluetoothPlugin: OEM authentication failed - SN_NULL")
+                                result.error("TIMESTAMP_SYNC_ERROR", "OEM authentication failed", "SN_NULL")
+                            }
+                            else -> {
+                                println("BluetoothPlugin: OEM authentication failed - Unknown error: $authResult")
+                                result.error("TIMESTAMP_SYNC_ERROR", "OEM authentication failed", "Unknown error: $authResult")
+                            }
+                        }
+                    }
+                }
+            }
             
         } catch (e: Exception) {
             println("BluetoothPlugin: Error in timestamp sync: ${e.message}")
@@ -4009,17 +4086,155 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
         }
     }
     
+    private fun performTimestampSync(result: Result) {
+        try {
+            // Get current timestamp
+            val currentTimestamp = System.currentTimeMillis()
+            println("BluetoothPlugin: Current timestamp: $currentTimestamp")
+            
+            // Call the SDK's timestamp sync method
+            println("BluetoothPlugin: About to call timestampSync with timestamp: $currentTimestamp")
+            try {
+                // Check if SDK is available
+                val settingsApi = NexRingManager.get().settingsApi()
+                println("BluetoothPlugin: SettingsApi obtained: ${settingsApi != null}")
+                
+                // Try to call timestamp sync (following demo app pattern)
+                println("BluetoothPlugin: About to call SDK timestampSync method...")
+                var callbackReceived = false
+                
+                println("BluetoothPlugin: About to call SDK timestampSync method with timestamp: $currentTimestamp")
+                settingsApi.timestampSync(currentTimestamp) { syncResult ->
+                    callbackReceived = true
+                    println("BluetoothPlugin: Timestamp sync callback triggered with result: $syncResult")
+                    
+                    // Log the result like the demo app does
+                    println("BluetoothPlugin: OEM_STEP_TIMESTAMP_SYNC result $syncResult")
+                    
+                    if (syncResult == 0) {
+                        println("BluetoothPlugin: Timestamp sync successful")
+                        result.success(true)
+                    } else {
+                        println("BluetoothPlugin: Timestamp sync failed with code: $syncResult")
+                        // Don't fail the entire operation, just log the error
+                        println("BluetoothPlugin: Timestamp sync failed but continuing...")
+                        result.success(false) // Return false instead of error
+                    }
+                }
+                println("BluetoothPlugin: SDK timestampSync method called successfully, waiting for callback...")
+                
+                // Set a timeout to check if callback was received
+                Handler(Looper.getMainLooper()).postDelayed({
+                    if (!callbackReceived) {
+                        println("BluetoothPlugin: Timestamp sync callback timeout - no response from SDK")
+                        println("BluetoothPlugin: This might indicate the device doesn't support timestamp sync")
+                        result.success(false) // Return false instead of error
+                    }
+                }, 3000) // 3 second timeout (shorter than demo)
+            } catch (e: Exception) {
+                println("BluetoothPlugin: Exception during timestamp sync: ${e.message}")
+                e.printStackTrace()
+                result.error("TIMESTAMP_SYNC_ERROR", "Exception during timestamp sync", e.message)
+            }
+            
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error in performTimestampSync: ${e.message}")
+            result.error("TIMESTAMP_SYNC_ERROR", "Failed to perform timestamp sync", e.message)
+        }
+    }
+    
+    private fun performAutomaticTimestampSync() {
+        try {
+            // Get current timestamp
+            val currentTimestamp = System.currentTimeMillis()
+            println("BluetoothPlugin: Automatic sync - Current timestamp: $currentTimestamp")
+            
+            // Call the SDK's timestamp sync method
+            println("BluetoothPlugin: Automatic sync - About to call timestampSync with timestamp: $currentTimestamp")
+            try {
+                // Check if SDK is available
+                val settingsApi = NexRingManager.get().settingsApi()
+                println("BluetoothPlugin: Automatic sync - SettingsApi obtained: ${settingsApi != null}")
+                
+                if (settingsApi != null) {
+                    settingsApi.timestampSync(currentTimestamp) { syncResult ->
+                        println("BluetoothPlugin: Automatic sync - Timestamp sync callback triggered with result: $syncResult")
+                        println("BluetoothPlugin: Automatic sync - OEM_STEP_TIMESTAMP_SYNC result $syncResult")
+                        
+                        if (syncResult == 0) {
+                            println("BluetoothPlugin: Automatic sync - Timestamp sync successful")
+                        } else {
+                            println("BluetoothPlugin: Automatic sync - Timestamp sync failed with code: $syncResult")
+                            println("BluetoothPlugin: Automatic sync - This might indicate the device doesn't support timestamp sync")
+                        }
+                    }
+                    println("BluetoothPlugin: Automatic sync - SDK timestampSync method called successfully")
+                } else {
+                    println("BluetoothPlugin: Automatic sync - SettingsApi is null, skipping timestamp sync")
+                }
+            } catch (e: Exception) {
+                println("BluetoothPlugin: Automatic sync - Exception during timestamp sync: ${e.message}")
+                e.printStackTrace()
+            }
+            
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Automatic sync - Error in performAutomaticTimestampSync: ${e.message}")
+        }
+    }
+    
     private fun triggerAppLaunchWorkflow() {
         try {
             println("BluetoothPlugin: Triggering app launch workflow...")
             
-            // Step 1: Sync timestamp (log only for now)
-            println("BluetoothPlugin: Step 1 - Logging timestamp sync...")
-            val currentTimestamp = System.currentTimeMillis()
-            println("BluetoothPlugin: Current timestamp: $currentTimestamp")
+            // Step 1: Try timestamp sync with OEM authentication (but don't block on it)
+            println("BluetoothPlugin: Step 1 - Attempting timestamp sync with OEM authentication...")
             
-            // Step 2: Sync data from device (following demo app pattern)
+            // Try timestamp sync with OEM authentication but don't wait for it
+            try {
+                // Check OEM authentication status first
+                println("BluetoothPlugin: Checking OEM authentication status for automatic sync...")
+                NexRingManager.get().securityApi().checkOemAuthenticationStatus { isAuthenticated ->
+                    println("BluetoothPlugin: Automatic sync - OEM authentication status: $isAuthenticated")
+                    
+                    if (isAuthenticated) {
+                        // Device already authenticated, proceed with timestamp sync
+                        println("BluetoothPlugin: Automatic sync - Device already authenticated, proceeding with timestamp sync...")
+                        performAutomaticTimestampSync()
+                    } else {
+                        // Device not authenticated, authenticate first
+                        println("BluetoothPlugin: Automatic sync - Device not authenticated, authenticating OEM...")
+                        NexRingManager.get().securityApi().authenticateOem { authResult ->
+                            println("BluetoothPlugin: Automatic sync - OEM authentication result: $authResult")
+                            
+                            when (authResult) {
+                                OEM_AUTHENTICATION_SUCCESS -> {
+                                    println("BluetoothPlugin: Automatic sync - OEM authentication successful, proceeding with timestamp sync...")
+                                    performAutomaticTimestampSync()
+                                }
+                                else -> {
+                                    println("BluetoothPlugin: Automatic sync - OEM authentication failed: $authResult")
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                println("BluetoothPlugin: Exception during automatic timestamp sync: ${e.message}")
+                e.printStackTrace()
+            }
+            
+            // Step 2: Always proceed with data sync regardless of timestamp sync result
             println("BluetoothPlugin: Step 2 - Starting data sync from device...")
+            startDataSync()
+            
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error in app launch workflow: ${e.message}")
+        }
+    }
+    
+    private fun startDataSync() {
+        try {
+            println("BluetoothPlugin: Starting data sync from device...")
             
             // Set up sleep data listener (following demo app pattern)
             NexRingManager.get().sleepApi().setOnSleepDataLoadListener(object : OnSleepDataLoadListener {
@@ -4035,9 +4250,8 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                         }
                         LOAD_DATA_STATE_COMPLETED -> {
                             println("BluetoothPlugin: Data sync completed")
-                            // Retrieve and send all data to Flutter
-                            // Note: We can't call retrieveAndSendAllDataToFlutter here as it expects a Result
-                            // The data will be sent via the existing syncAllDataFromDevice method
+                            // Retrieve and send all data to Flutter after automatic sync
+                            retrieveAndSendAllDataToFlutterAfterSync()
                             println("BluetoothPlugin: Data sync workflow completed successfully")
                         }
                         LOAD_DATA_EMPTY -> {
@@ -4074,4 +4288,501 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             println("BluetoothPlugin: Error in app launch workflow: ${e.message}")
         }
     }
-} 
+    
+    // MARK: - Automatic Sync Data Processing
+    
+    private fun retrieveAndSendAllDataToFlutterAfterSync() {
+        try {
+            println("BluetoothPlugin: Retrieving all data after automatic sync completion...")
+            
+            val deviceMac = connectedDevice ?: ""
+            val today = Calendar.getInstance()
+            // Get data from the last 7 days to ensure we capture all readings
+            val weekStart = Calendar.getInstance().apply {
+                add(Calendar.DAY_OF_YEAR, -7)
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            val todayEnd = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, 23)
+                set(Calendar.MINUTE, 59)
+                set(Calendar.SECOND, 59)
+                set(Calendar.MILLISECOND, 999)
+            }.timeInMillis
+            
+            // Get day count
+            NexRingManager.get().sleepApi().getDayCount(deviceMac) { dayCount ->
+                println("BluetoothPlugin: Day count: $dayCount")
+                
+                // Get resting heart rate
+                NexRingManager.get().sleepApi().getRhr(deviceMac, today) { rhr ->
+                    println("BluetoothPlugin: Resting heart rate: $rhr")
+                    
+                    // Get total steps
+                    NexRingManager.get().sleepApi().getTotalSteps(deviceMac, today) { steps ->
+                        println("BluetoothPlugin: Total steps: $steps")
+                        
+                        // Get sleep data for today
+                        NexRingManager.get().sleepApi().getSleepDataByDate(deviceMac, today) { sleepData ->
+                            println("BluetoothPlugin: Sleep data count: ${sleepData?.size ?: 0}")
+                            
+                            // Get heart rate data for the last 7 days (comprehensive sync)
+                            NexRingManager.get().sleepApi().getHrList(deviceMac, weekStart, todayEnd) { hrData ->
+                                println("BluetoothPlugin: Heart rate data count: ${hrData?.second?.size ?: 0}")
+                                
+                                // Get HRV data for the last 7 days
+                                NexRingManager.get().sleepApi().getHrvList(deviceMac, weekStart, todayEnd) { hrvData ->
+                                    println("BluetoothPlugin: HRV data count: ${hrvData?.second?.size ?: 0}")
+                                    
+                                    // Get SpO2 data for the last 7 days
+                                    NexRingManager.get().sleepApi().getSpo2List(deviceMac, weekStart, todayEnd) { spo2Data ->
+                                        println("BluetoothPlugin: SpO2 data count: ${spo2Data?.size ?: 0}")
+                                        
+                                        // Get respiratory rate data for the last 7 days
+                                        NexRingManager.get().sleepApi().getRRList(deviceMac, weekStart, todayEnd) { rrData ->
+                                            println("BluetoothPlugin: Respiratory rate data count: ${rrData?.size ?: 0}")
+                                            
+                                            // Get finger temperature data for the last 7 days
+                                            NexRingManager.get().sleepApi().getFingerTemperatureList(deviceMac, weekStart, todayEnd) { tempData ->
+                                                println("BluetoothPlugin: Temperature data count: ${tempData?.second?.size ?: 0}")
+                                                
+                                                // Build comprehensive data payload
+                                                val payload = mutableMapOf<String, Any>()
+                                                
+                                                // Add basic metrics
+                                                payload["dayCount"] = dayCount ?: 0
+                                                payload["restingHeartRate"] = rhr ?: 0
+                                                payload["totalSteps"] = steps?.value ?: 0
+                                                
+                                                // Add sleep data
+                                                payload["sleepData"] = sleepData?.map { sleep ->
+                                                    mapOf(
+                                                        "startTs" to sleep.startTs,
+                                                        "endTs" to sleep.endTs,
+                                                        "duration" to sleep.duration,
+                                                        "efficiency" to sleep.efficiency,
+                                                        "hr" to sleep.hr,
+                                                        "hrv" to sleep.hrv,
+                                                        "rr" to sleep.rr,
+                                                        "spo2" to sleep.spo2,
+                                                        "hrDip" to sleep.hrDip,
+                                                        "isNap" to sleep.isNap,
+                                                        "sleepStages" to sleep.sleepStages.map { stage ->
+                                                            mapOf(
+                                                                "startT" to stage.startT,
+                                                                "endT" to stage.endT,
+                                                                "state" to stage.state
+                                                            )
+                                                        },
+                                                        "sleepStates" to sleep.sleepStates.map { state ->
+                                                            mapOf(
+                                                                "duration" to state.duration,
+                                                                "percent" to state.percent
+                                                            )
+                                                        }
+                                                    )
+                                                } ?: emptyList<Map<String, Any>>()
+                                                
+                                                // Add heart rate data
+                                                payload["heartRateData"] = hrData?.second?.map { hr ->
+                                                    println("BluetoothPlugin: Raw HR data from device (auto sync) - Value: ${hr.value}, Timestamp: ${hr.ts} (${Date(hr.ts)})")
+                                                    mapOf(
+                                                        "hr" to hr.value,
+                                                        "timeStamp" to hr.ts
+                                                    )
+                                                } ?: emptyList<Map<String, Any>>()
+                                                
+                                                // Add HRV data
+                                                payload["hrvData"] = hrvData?.second?.map { hrv ->
+                                                    println("BluetoothPlugin: Raw HRV data from device (auto sync) - Value: ${hrv.value}, Timestamp: ${hrv.ts} (${Date(hrv.ts)})")
+                                                    mapOf(
+                                                        "hrv" to hrv.value,
+                                                        "timeStamp" to hrv.ts
+                                                    )
+                                                } ?: emptyList<Map<String, Any>>()
+                                                
+                                                // Add SpO2 data
+                                                payload["spo2Data"] = spo2Data?.map { spo2 ->
+                                                    println("BluetoothPlugin: Raw SpO2 data from device (auto sync) - Value: ${spo2.value}, Timestamp: ${spo2.ts} (${Date(spo2.ts)})")
+                                                    mapOf(
+                                                        "spo2" to spo2.value,
+                                                        "timeStamp" to spo2.ts
+                                                    )
+                                                } ?: emptyList<Map<String, Any>>()
+                                                
+                                                // Add respiratory rate data
+                                                payload["respiratoryRateData"] = rrData?.map { rr ->
+                                                    println("BluetoothPlugin: Raw RR data from device (auto sync) - Value: ${rr.value}, Timestamp: ${rr.ts} (${Date(rr.ts)})")
+                                                    mapOf(
+                                                        "rr" to rr.value,
+                                                        "timeStamp" to rr.ts
+                                                    )
+                                                } ?: emptyList<Map<String, Any>>()
+                                                
+                                                // Add temperature data
+                                                payload["temperatureData"] = tempData?.second?.map { temp ->
+                                                    println("BluetoothPlugin: Raw Temp data from device (auto sync) - Value: ${temp.value}, Timestamp: ${temp.ts} (${Date(temp.ts)})")
+                                                    mapOf(
+                                                        "temperature" to temp.value,
+                                                        "timeStamp" to temp.ts
+                                                    )
+                                                } ?: emptyList<Map<String, Any>>()
+                                                
+                                                // Add statistics if available
+                                                hrData?.first?.let { hrStats ->
+                                                    payload["heartRateStats"] = mapOf(
+                                                        "avg" to (hrStats.avg ?: 0),
+                                                        "max" to (hrStats.max ?: 0),
+                                                        "min" to (hrStats.min ?: 0)
+                                                    )
+                                                }
+                                                
+                                                hrvData?.first?.let { hrvStats ->
+                                                    payload["hrvStats"] = mapOf(
+                                                        "avg" to (hrvStats.avg ?: 0),
+                                                        "max" to (hrvStats.max ?: 0),
+                                                        "min" to (hrvStats.min ?: 0)
+                                                    )
+                                                }
+                                                
+                                                tempData?.first?.let { tempStats ->
+                                                    payload["temperatureStats"] = mapOf(
+                                                        "avg" to (tempStats.avg ?: 0.0),
+                                                        "max" to (tempStats.max ?: 0.0),
+                                                        "min" to (tempStats.min ?: 0.0)
+                                                    )
+                                                }
+                                                
+                                                // Send comprehensive data to Flutter
+                                                mainHandler.post {
+                                                    methodChannel.invokeMethod("onComprehensiveDataReceived", payload)
+                                                    println("BluetoothPlugin: Comprehensive data sent to Flutter after automatic sync")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error retrieving data after automatic sync: ${e.message}")
+        }
+    }
+    
+    // MARK: - Health Measurement Duration Methods
+    
+    private fun getHealthMeasurementDuration(result: Result) {
+        try {
+            println("BluetoothPlugin: Getting health measurement duration...")
+            
+            if (connectedDevice == null) {
+                println("BluetoothPlugin: No device connected for getting measurement duration")
+                result.error("MEASUREMENT_DURATION_ERROR", "No device connected", null)
+                return
+            }
+            
+            // Ensure ring service is registered
+            if (!NexRingManager.get().isRingServiceRegistered()) {
+                println("BluetoothPlugin: Ring service not registered")
+                result.error("MEASUREMENT_DURATION_ERROR", "Ring service not registered", null)
+                return
+            }
+            
+            // Use a flag to prevent multiple replies
+            var hasReplied = false
+            
+            NexRingManager.get().settingsApi().getHealthMeasurementDuration { duration ->
+                if (!hasReplied) {
+                    hasReplied = true
+                    println("BluetoothPlugin: Current measurement duration: $duration seconds")
+                    result.success(duration)
+                }
+            }
+            
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error getting health measurement duration: ${e.message}")
+            result.error("MEASUREMENT_DURATION_ERROR", "Failed to get measurement duration", e.message)
+        }
+    }
+    
+    private fun setHealthMeasurementDuration(duration: Int?, result: Result) {
+        try {
+            println("BluetoothPlugin: Setting health measurement duration to $duration seconds...")
+            
+            if (connectedDevice == null) {
+                println("BluetoothPlugin: No device connected for setting measurement duration")
+                result.error("MEASUREMENT_DURATION_ERROR", "No device connected", null)
+                return
+            }
+            
+            // Ensure ring service is registered
+            if (!NexRingManager.get().isRingServiceRegistered()) {
+                println("BluetoothPlugin: Ring service not registered")
+                result.error("MEASUREMENT_DURATION_ERROR", "Ring service not registered", null)
+                return
+            }
+            
+            // Validate duration range (10-180 seconds as per SDK guide)
+            if (duration == null || duration < 10 || duration > 180) {
+                println("BluetoothPlugin: Invalid duration value: $duration (must be 10-180 seconds)")
+                result.error("MEASUREMENT_DURATION_ERROR", "Invalid duration value (must be 10-180 seconds)", null)
+                return
+            }
+            
+            // Use a flag to prevent multiple replies
+            var hasReplied = false
+            
+            NexRingManager.get().settingsApi().setHealthMeasurementDuration(duration) { resultCode ->
+                if (!hasReplied) {
+                    hasReplied = true
+                    println("BluetoothPlugin: Set measurement duration result: $resultCode")
+                    if (resultCode == 0) {
+                        currentMeasurementInterval = duration.toLong()
+                        println("BluetoothPlugin: Measurement duration set successfully to $duration seconds")
+                        println("BluetoothPlugin: Device will now automatically take heart rate and temperature measurements every $duration seconds")
+                        println("BluetoothPlugin: Data will be stored on device and can be retrieved when connected")
+                        
+                        // Follow demo app pattern: verify after 300ms delay
+                        mainHandler.postDelayed({
+                            try {
+                                println("BluetoothPlugin: Verifying measurement duration after delay (demo app pattern)...")
+                                NexRingManager.get().settingsApi().getHealthMeasurementDuration { actualDuration ->
+                                    println("BluetoothPlugin: Verified measurement duration: $actualDuration seconds")
+                                    if (actualDuration == duration) {
+                                        println("BluetoothPlugin: Interval setting verified successfully")
+                                        println("BluetoothPlugin: Device should now be taking automatic measurements")
+                                        println("BluetoothPlugin: IMPORTANT: Measurements will be stored on device and available when synced")
+                                        println("BluetoothPlugin: IMPORTANT: You may need to wait several minutes for measurements to accumulate")
+                                        println("BluetoothPlugin: IMPORTANT: Then sync data to see the measurements in the app")
+                                    } else {
+                                        println("BluetoothPlugin: WARNING - Interval setting mismatch: expected $duration, got $actualDuration")
+                                    }
+                                }
+                            } catch (e: Exception) {
+                                println("BluetoothPlugin: Error verifying measurement duration: ${e.message}")
+                            }
+                        }, 300L) // Same delay as demo app
+                        
+                        result.success(true)
+                    } else {
+                        println("BluetoothPlugin: Failed to set measurement duration, error code: $resultCode")
+                        result.error("MEASUREMENT_DURATION_ERROR", "Failed to set measurement duration", "Error code: $resultCode")
+                    }
+                }
+            }
+            
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error setting health measurement duration: ${e.message}")
+            result.error("MEASUREMENT_DURATION_ERROR", "Failed to set measurement duration", e.message)
+        }
+    }
+    
+    private fun getSpOMeasurementParam(result: Result) {
+        try {
+            println("BluetoothPlugin: Getting SpO2 measurement parameters...")
+            
+            if (connectedDevice == null) {
+                println("BluetoothPlugin: No device connected for getting SpO2 parameters")
+                result.error("SPO2_PARAM_ERROR", "No device connected", null)
+                return
+            }
+            
+            // Ensure ring service is registered
+            if (!NexRingManager.get().isRingServiceRegistered()) {
+                println("BluetoothPlugin: Ring service not registered")
+                result.error("SPO2_PARAM_ERROR", "Ring service not registered", null)
+                return
+            }
+            
+            // Load parameters from local storage
+            val sharedPrefs = context.getSharedPreferences("SpO2Settings", Context.MODE_PRIVATE)
+            val enabled = sharedPrefs.getBoolean("enabled", true)
+            val interval = sharedPrefs.getInt("interval", 60)
+            val autoMeasure = sharedPrefs.getBoolean("autoMeasure", true)
+            
+            // Try to get current settings from device if possible
+            // Note: The actual SDK method may need to be updated based on the SDK documentation
+            val deviceParams = mapOf(
+                "enabled" to enabled,
+                "interval" to interval,
+                "autoMeasure" to autoMeasure
+            )
+            
+            println("BluetoothPlugin: SpO2 measurement parameters: $deviceParams")
+            result.success(deviceParams)
+            
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error getting SpO2 measurement parameters: ${e.message}")
+            result.error("SPO2_PARAM_ERROR", "Failed to get SpO2 measurement parameters", e.message)
+        }
+    }
+    
+    private fun setSpOMeasurementParam(call: MethodCall, result: Result) {
+        try {
+            @Suppress("UNCHECKED_CAST")
+            val args = call.arguments as? Map<String, Any> ?: emptyMap()
+            val parameters = args["parameters"] as? Map<String, Any> ?: emptyMap()
+            
+            println("BluetoothPlugin: Setting SpO2 measurement parameters: $parameters")
+            
+            if (connectedDevice == null) {
+                println("BluetoothPlugin: No device connected for setting SpO2 parameters")
+                result.error("SPO2_PARAM_ERROR", "No device connected", null)
+                return
+            }
+            
+            // Ensure ring service is registered
+            if (!NexRingManager.get().isRingServiceRegistered()) {
+                println("BluetoothPlugin: Ring service not registered")
+                result.error("SPO2_PARAM_ERROR", "Ring service not registered", null)
+                return
+            }
+            
+            // Extract parameters
+            val enabled = parameters["enabled"] as? Boolean ?: true
+            val interval = parameters["interval"] as? Int ?: 60
+            val autoMeasure = parameters["autoMeasure"] as? Boolean ?: false
+            
+            // Store parameters locally for persistence
+            val sharedPrefs = context.getSharedPreferences("SpO2Settings", Context.MODE_PRIVATE)
+            sharedPrefs.edit().apply {
+                putBoolean("enabled", enabled)
+                putInt("interval", interval)
+                putBoolean("autoMeasure", autoMeasure)
+                apply()
+            }
+            
+            println("BluetoothPlugin: SpO2 parameters stored locally - enabled: $enabled, interval: $interval, autoMeasure: $autoMeasure")
+            
+            // Call SDK method to set SpO2 parameters on device
+            // Note: The actual SDK method name may need to be updated based on the SDK documentation
+            if (enabled && interval > 0) {
+                // Enable SpO2 measurement with the specified interval
+                // This is a placeholder - the actual SDK method should be used
+                println("BluetoothPlugin: Enabling SpO2 measurement with interval: $interval minutes")
+                
+                // TODO: Replace with actual SDK method call
+                // Example: NexRingManager.get().settingsApi().setSpO2MeasurementInterval(interval)
+                
+                result.success(true)
+            } else {
+                // Disable SpO2 measurement
+                println("BluetoothPlugin: Disabling SpO2 measurement")
+                
+                // TODO: Replace with actual SDK method call
+                // Example: NexRingManager.get().settingsApi().disableSpO2Measurement()
+                
+                result.success(true)
+            }
+            
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error setting SpO2 measurement parameters: ${e.message}")
+            result.error("SPO2_PARAM_ERROR", "Failed to set SpO2 measurement parameters", e.message)
+        }
+    }
+    
+    private fun getHeartRateHistory(call: MethodCall, result: Result) {
+        try {
+            println("BluetoothPlugin: Getting heart rate history...")
+            
+            if (connectedDevice == null) {
+                println("BluetoothPlugin: No device connected for getting heart rate history")
+                result.error("HEART_RATE_HISTORY_ERROR", "No device connected", null)
+                return
+            }
+            
+            // Ensure ring service is registered
+            if (!NexRingManager.get().isRingServiceRegistered()) {
+                println("BluetoothPlugin: Ring service not registered")
+                result.error("HEART_RATE_HISTORY_ERROR", "Ring service not registered", null)
+                return
+            }
+            
+            @Suppress("UNCHECKED_CAST")
+            val args = call.arguments as? Map<String, Any> ?: emptyMap()
+            val deviceMac = args["deviceMac"] as? String ?: ""
+            val startTime = args["startTime"] as? Long ?: 0L
+            val endTime = args["endTime"] as? Long ?: 0L
+            
+            println("BluetoothPlugin: Getting heart rate history from $startTime to $endTime")
+            
+            NexRingManager.get().sleepApi().getHrList(deviceMac, startTime, endTime) { hrPair ->
+                if (hrPair != null) {
+                    val hrList = hrPair.second // Get the List<IntData> from the Pair
+                    val heartRateData = hrList.map { hrData ->
+                        println("BluetoothPlugin: Manual HR history - Raw from device: Value: ${hrData.value}, Timestamp: ${hrData.ts} (${Date(hrData.ts)})")
+                        mapOf(
+                            "hr" to hrData.value,
+                            "timeStamp" to hrData.ts
+                        )
+                    }
+                    println("BluetoothPlugin: Retrieved ${heartRateData.size} heart rate readings")
+                    result.success(heartRateData)
+                } else {
+                    println("BluetoothPlugin: No heart rate history data available")
+                    result.success(emptyList<Map<String, Any>>())
+                }
+            }
+            
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error getting heart rate history: ${e.message}")
+            result.error("HEART_RATE_HISTORY_ERROR", "Failed to get heart rate history", e.message)
+        }
+    }
+    
+    private fun getTemperatureHistory(call: MethodCall, result: Result) {
+        try {
+            println("BluetoothPlugin: Getting temperature history...")
+            
+            if (connectedDevice == null) {
+                println("BluetoothPlugin: No device connected for getting temperature history")
+                result.error("TEMPERATURE_HISTORY_ERROR", "No device connected", null)
+                return
+            }
+            
+            // Ensure ring service is registered
+            if (!NexRingManager.get().isRingServiceRegistered()) {
+                println("BluetoothPlugin: Ring service not registered")
+                result.error("TEMPERATURE_HISTORY_ERROR", "Ring service not registered", null)
+                return
+            }
+            
+            @Suppress("UNCHECKED_CAST")
+            val args = call.arguments as? Map<String, Any> ?: emptyMap()
+            val deviceMac = args["deviceMac"] as? String ?: ""
+            val startTime = args["startTime"] as? Long ?: 0L
+            val endTime = args["endTime"] as? Long ?: 0L
+            
+            println("BluetoothPlugin: Getting temperature history from $startTime to $endTime")
+            
+            NexRingManager.get().sleepApi().getFingerTemperatureList(deviceMac, startTime, endTime) { tempPair ->
+                if (tempPair != null) {
+                    val tempList = tempPair.second // Get the List<DoubleData> from the Pair
+                    val temperatureData = tempList.map { tempData ->
+                        println("BluetoothPlugin: Manual Temp history - Raw from device: Value: ${tempData.value}, Timestamp: ${tempData.ts} (${Date(tempData.ts)})")
+                        mapOf(
+                            "temperature" to tempData.value,
+                            "timeStamp" to tempData.ts
+                        )
+                    }
+                    println("BluetoothPlugin: Retrieved ${temperatureData.size} temperature readings")
+                    result.success(temperatureData)
+                } else {
+                    println("BluetoothPlugin: No temperature history data available")
+                    result.success(emptyList<Map<String, Any>>())
+                }
+            }
+            
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error getting temperature history: ${e.message}")
+            result.error("TEMPERATURE_HISTORY_ERROR", "Failed to get temperature history", e.message)
+        }
+    }
+    
+}

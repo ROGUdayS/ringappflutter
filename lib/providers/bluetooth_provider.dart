@@ -1291,6 +1291,46 @@ class BluetoothProvider extends ChangeNotifier {
     return isRunning;
   }
 
+  /// Get health measurement duration from device
+  Future<int?> getHealthMeasurementDuration() async {
+    if (!_isInitialized || !isConnected) {
+      print(
+        'BluetoothProvider: Cannot get measurement duration - not connected',
+      );
+      return null;
+    }
+
+    try {
+      final duration = await _bluetoothService.getHealthMeasurementDuration();
+      print('BluetoothProvider: Retrieved measurement duration: $duration');
+      return duration;
+    } catch (e) {
+      print('BluetoothProvider: Error getting measurement duration: $e');
+      return null;
+    }
+  }
+
+  /// Set health measurement duration on device
+  Future<bool> setHealthMeasurementDuration(int durationSeconds) async {
+    if (!_isInitialized || !isConnected) {
+      print(
+        'BluetoothProvider: Cannot set measurement duration - not connected',
+      );
+      return false;
+    }
+
+    try {
+      final success = await _bluetoothService.setHealthMeasurementDuration(
+        durationSeconds,
+      );
+      print('BluetoothProvider: Set measurement duration result: $success');
+      return success;
+    } catch (e) {
+      print('BluetoothProvider: Error setting measurement duration: $e');
+      return false;
+    }
+  }
+
   @override
   void dispose() {
     _bluetoothService.dispose();

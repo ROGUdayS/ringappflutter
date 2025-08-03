@@ -901,6 +901,41 @@ class NexRingService {
     }
   }
 
+  /// Get health measurement duration from device
+  Future<int?> getHealthMeasurementDuration() async {
+    try {
+      print('NexRingService: Getting health measurement duration');
+      final result = await _channel.invokeMethod(
+        'getHealthMeasurementDuration',
+      );
+      final duration = result as int?;
+      print('NexRingService: Retrieved measurement duration: $duration');
+      return duration;
+    } catch (e) {
+      print('NexRingService: Error getting health measurement duration: $e');
+      return null;
+    }
+  }
+
+  /// Set health measurement duration on device
+  Future<bool> setHealthMeasurementDuration(int durationSeconds) async {
+    try {
+      print(
+        'NexRingService: Setting health measurement duration to $durationSeconds seconds',
+      );
+      final result = await _channel.invokeMethod(
+        'setHealthMeasurementDuration',
+        durationSeconds,
+      );
+      final success = result == true;
+      print('NexRingService: Set measurement duration result: $success');
+      return success;
+    } catch (e) {
+      print('NexRingService: Error setting health measurement duration: $e');
+      return false;
+    }
+  }
+
   /// Dispose resources
   void dispose() {
     _scanResultsController.close();

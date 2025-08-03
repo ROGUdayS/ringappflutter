@@ -469,25 +469,29 @@ class HealthService {
   /// iOS-specific sync implementation
   Future<bool> _syncAllDataFromDeviceIOS() async {
     try {
-      print('HealthService: Starting iOS comprehensive data sync...');
+      print(
+        'HealthService: Starting iOS comprehensive data sync from device cache...',
+      );
 
       final result = await _channel.invokeMethod<bool>('syncAllDataFromDevice');
 
       if (result == true) {
         print(
-          'HealthService: iOS comprehensive data sync initiated successfully',
+          'HealthService: iOS comprehensive data sync from device cache initiated successfully',
         );
 
-        // After sync completes, retrieve all data types
+        // After sync completes, retrieve all data types from device cache
         await _retrieveAllDataTypesIOS();
 
         return true;
       } else {
-        print('HealthService: iOS comprehensive data sync failed');
+        print(
+          'HealthService: iOS comprehensive data sync from device cache failed',
+        );
         return false;
       }
     } catch (e) {
-      print('HealthService: Error in iOS sync: $e');
+      print('HealthService: Error in iOS sync from device cache: $e');
       return false;
     }
   }
@@ -517,72 +521,166 @@ class HealthService {
   /// Retrieve all data types after iOS sync completion
   Future<void> _retrieveAllDataTypesIOS() async {
     try {
-      print('HealthService: Retrieving all data types from iOS...');
+      print('HealthService: Retrieving all data types from device cache...');
 
       // Get sleep data
       final sleepData = await _channel.invokeMethod('getSleepData');
       if (sleepData != null) {
+        final sleepList = List<dynamic>.from(sleepData as List);
         print(
-          'HealthService: Retrieved ${(sleepData as List).length} sleep records from iOS',
+          'HealthService: Retrieved ${sleepList.length} sleep records from device cache',
         );
-        _processSleepData(sleepData as List<dynamic>);
+        _processSleepData(sleepList);
       }
 
       // Get heart rate data
       final heartRateData = await _channel.invokeMethod('getHeartRateData');
       if (heartRateData != null) {
-        final hrData = heartRateData as Map<String, dynamic>;
-        print(
-          'HealthService: Retrieved ${(hrData['data'] as List).length} heart rate records from iOS',
-        );
-        _processHeartRateData(hrData['data'] as List<dynamic>);
+        try {
+          if (heartRateData is List) {
+            // Direct list response
+            final hrList = List<dynamic>.from(heartRateData);
+            print(
+              'HealthService: Retrieved ${hrList.length} heart rate records from device cache (direct list)',
+            );
+            _processHeartRateData(hrList);
+          } else if (heartRateData is Map) {
+            // Map with 'data' field
+            final hrData = Map<String, dynamic>.from(heartRateData);
+            final hrList = List<dynamic>.from(hrData['data'] as List);
+            print(
+              'HealthService: Retrieved ${hrList.length} heart rate records from device cache (map with data)',
+            );
+            _processHeartRateData(hrList);
+          }
+        } catch (e) {
+          print('HealthService: Error processing heart rate data: $e');
+        }
       }
 
       // Get HRV data
       final hrvData = await _channel.invokeMethod('getHRVData');
       if (hrvData != null) {
-        final hrvResult = hrvData as Map<String, dynamic>;
-        print(
-          'HealthService: Retrieved ${(hrvResult['data'] as List).length} HRV records from iOS',
-        );
-        _processHRVData(hrvResult['data'] as List<dynamic>);
+        try {
+          if (hrvData is List) {
+            // Direct list response
+            final hrvList = List<dynamic>.from(hrvData);
+            print(
+              'HealthService: Retrieved ${hrvList.length} HRV records from device cache (direct list)',
+            );
+            _processHRVData(hrvList);
+          } else if (hrvData is Map) {
+            // Map with 'data' field
+            final hrvResult = Map<String, dynamic>.from(hrvData);
+            final hrvList = List<dynamic>.from(hrvResult['data'] as List);
+            print(
+              'HealthService: Retrieved ${hrvList.length} HRV records from device cache (map with data)',
+            );
+            _processHRVData(hrvList);
+          }
+        } catch (e) {
+          print('HealthService: Error processing HRV data: $e');
+        }
       }
 
       // Get SpO2 data
       final spo2Data = await _channel.invokeMethod('getSpO2Data');
       if (spo2Data != null) {
-        print(
-          'HealthService: Retrieved ${(spo2Data as List).length} SpO2 records from iOS',
-        );
-        _processSpO2Data(spo2Data as List<dynamic>);
+        try {
+          if (spo2Data is List) {
+            // Direct list response
+            final spo2List = List<dynamic>.from(spo2Data);
+            print(
+              'HealthService: Retrieved ${spo2List.length} SpO2 records from device cache (direct list)',
+            );
+            _processSpO2Data(spo2List);
+          } else if (spo2Data is Map) {
+            // Map with 'data' field
+            final spo2Result = Map<String, dynamic>.from(spo2Data);
+            final spo2List = List<dynamic>.from(spo2Result['data'] as List);
+            print(
+              'HealthService: Retrieved ${spo2List.length} SpO2 records from device cache (map with data)',
+            );
+            _processSpO2Data(spo2List);
+          }
+        } catch (e) {
+          print('HealthService: Error processing SpO2 data: $e');
+        }
       }
 
       // Get temperature data
       final tempData = await _channel.invokeMethod('getTemperatureData');
       if (tempData != null) {
-        final tempResult = tempData as Map<String, dynamic>;
-        print(
-          'HealthService: Retrieved ${(tempResult['data'] as List).length} temperature records from iOS',
-        );
-        _processTemperatureData(tempResult['data'] as List<dynamic>);
+        try {
+          if (tempData is List) {
+            // Direct list response
+            final tempList = List<dynamic>.from(tempData);
+            print(
+              'HealthService: Retrieved ${tempList.length} temperature records from device cache (direct list)',
+            );
+            _processTemperatureData(tempList);
+          } else if (tempData is Map) {
+            // Map with 'data' field
+            final tempResult = Map<String, dynamic>.from(tempData);
+            final tempList = List<dynamic>.from(tempResult['data'] as List);
+            print(
+              'HealthService: Retrieved ${tempList.length} temperature records from device cache (map with data)',
+            );
+            _processTemperatureData(tempList);
+          }
+        } catch (e) {
+          print('HealthService: Error processing temperature data: $e');
+        }
       }
 
       // Get respiratory rate data
       final respData = await _channel.invokeMethod('getRespiratoryRateData');
       if (respData != null) {
-        print(
-          'HealthService: Retrieved ${(respData as List).length} respiratory rate records from iOS',
-        );
-        _processRespiratoryRateData(respData as List<dynamic>);
+        try {
+          if (respData is List) {
+            // Direct list response
+            final respList = List<dynamic>.from(respData);
+            print(
+              'HealthService: Retrieved ${respList.length} respiratory rate records from device cache (direct list)',
+            );
+            _processRespiratoryRateData(respList);
+          } else if (respData is Map) {
+            // Map with 'data' field
+            final respResult = Map<String, dynamic>.from(respData);
+            final respList = List<dynamic>.from(respResult['data'] as List);
+            print(
+              'HealthService: Retrieved ${respList.length} respiratory rate records from device cache (map with data)',
+            );
+            _processRespiratoryRateData(respList);
+          }
+        } catch (e) {
+          print('HealthService: Error processing respiratory rate data: $e');
+        }
       }
 
       // Get steps data
       final stepsData = await _channel.invokeMethod('getStepsData');
       if (stepsData != null) {
-        print(
-          'HealthService: Retrieved ${(stepsData as List).length} steps records from iOS',
-        );
-        // Process steps data if needed
+        try {
+          if (stepsData is List) {
+            // Direct list response
+            final stepsList = List<dynamic>.from(stepsData);
+            print(
+              'HealthService: Retrieved ${stepsList.length} steps records from device cache (direct list)',
+            );
+            // Process steps data if needed
+          } else if (stepsData is Map) {
+            // Map with 'data' field
+            final stepsResult = Map<String, dynamic>.from(stepsData);
+            final stepsList = List<dynamic>.from(stepsResult['data'] as List);
+            print(
+              'HealthService: Retrieved ${stepsList.length} steps records from device cache (map with data)',
+            );
+            // Process steps data if needed
+          }
+        } catch (e) {
+          print('HealthService: Error processing steps data: $e');
+        }
       }
 
       print('HealthService: All iOS data retrieval completed');
@@ -853,9 +951,10 @@ class HealthService {
     try {
       print('HealthService: Setting auto-reconnection to: $enabled');
 
-      final result = await bluetoothChannel.invokeMethod<bool>('setAutoReconnection', {
-        'enabled': enabled,
-      });
+      final result = await bluetoothChannel.invokeMethod<bool>(
+        'setAutoReconnection',
+        {'enabled': enabled},
+      );
 
       if (result == true) {
         print('HealthService: Auto-reconnection setting updated successfully');
@@ -869,7 +968,7 @@ class HealthService {
       return false;
     }
   }
-  
+
   /// Sync device timestamp
   Future<bool> syncTimestamp() async {
     try {
@@ -885,12 +984,12 @@ class HealthService {
       return false;
     }
   }
-  
+
   /// iOS-specific timestamp sync
   Future<bool> _syncTimestampIOS() async {
     try {
       final result = await _channel.invokeMethod<bool>('timestampSync');
-      
+
       if (result == true) {
         print('HealthService: iOS timestamp sync successful');
         return true;
@@ -903,12 +1002,12 @@ class HealthService {
       return false;
     }
   }
-  
+
   /// Android-specific timestamp sync
   Future<bool> _syncTimestampAndroid() async {
     try {
       final result = await bluetoothChannel.invokeMethod<bool>('timestampSync');
-      
+
       if (result == true) {
         print('HealthService: Android timestamp sync successful');
         return true;
@@ -921,19 +1020,21 @@ class HealthService {
       return false;
     }
   }
-  
+
   /// Complete app launch/resume workflow
   Future<bool> performAppLaunchWorkflow() async {
     try {
       print('HealthService: Starting app launch/resume workflow...');
-      
+
       // Step 1: Sync timestamp
       print('HealthService: Step 1 - Syncing timestamp...');
       final timestampSuccess = await syncTimestamp();
       if (!timestampSuccess) {
-        print('HealthService: Timestamp sync failed, continuing with workflow...');
+        print(
+          'HealthService: Timestamp sync failed, continuing with workflow...',
+        );
       }
-      
+
       // Step 2: Sync data from device
       print('HealthService: Step 2 - Syncing data from device...');
       final dataSyncSuccess = await syncAllDataFromDevice();
@@ -941,7 +1042,7 @@ class HealthService {
         print('HealthService: Data sync failed');
         return false;
       }
-      
+
       print('HealthService: App launch/resume workflow completed successfully');
       return true;
     } catch (e) {
@@ -949,4 +1050,411 @@ class HealthService {
       return false;
     }
   }
+
+  /// Get current health measurement duration (interval)
+  Future<int?> getHealthMeasurementDuration() async {
+    try {
+      print('HealthService: Getting health measurement duration...');
+
+      if (Platform.isIOS) {
+        return await _getHealthMeasurementDurationIOS();
+      } else {
+        return await _getHealthMeasurementDurationAndroid();
+      }
+    } catch (e) {
+      print('HealthService: Error getting health measurement duration: $e');
+      return null;
+    }
+  }
+
+  /// Set health measurement duration (interval)
+  Future<bool> setHealthMeasurementDuration(int durationSeconds) async {
+    try {
+      print(
+        'HealthService: Setting health measurement duration to $durationSeconds seconds...',
+      );
+
+      // Validate duration range (10-180 seconds as per SDK guide)
+      if (durationSeconds < 10 || durationSeconds > 180) {
+        print(
+          'HealthService: Invalid duration value: $durationSeconds (must be 10-180 seconds)',
+        );
+        return false;
+      }
+
+      if (Platform.isIOS) {
+        return await _setHealthMeasurementDurationIOS(durationSeconds);
+      } else {
+        return await _setHealthMeasurementDurationAndroid(durationSeconds);
+      }
+    } catch (e) {
+      print('HealthService: Error setting health measurement duration: $e');
+      return false;
+    }
+  }
+
+  /// iOS-specific get health measurement duration
+  Future<int?> _getHealthMeasurementDurationIOS() async {
+    try {
+      final result = await _channel.invokeMethod<int>(
+        'getHealthMeasurementDuration',
+      );
+      print('HealthService: iOS health measurement duration: $result seconds');
+      return result;
+    } catch (e) {
+      print('HealthService: Error in iOS get health measurement duration: $e');
+      return null;
+    }
+  }
+
+  /// Android-specific get health measurement duration
+  Future<int?> _getHealthMeasurementDurationAndroid() async {
+    try {
+      final result = await bluetoothChannel.invokeMethod<int>(
+        'getHealthMeasurementDuration',
+      );
+      print(
+        'HealthService: Android health measurement duration: $result seconds',
+      );
+      return result;
+    } catch (e) {
+      print(
+        'HealthService: Error in Android get health measurement duration: $e',
+      );
+      return null;
+    }
+  }
+
+  /// iOS-specific set health measurement duration
+  Future<bool> _setHealthMeasurementDurationIOS(int durationSeconds) async {
+    try {
+      final result = await _channel.invokeMethod<bool>(
+        'setHealthMeasurementDuration',
+        {'duration': durationSeconds},
+      );
+      print(
+        'HealthService: iOS set health measurement duration result: $result',
+      );
+      return result ?? false;
+    } catch (e) {
+      print('HealthService: Error in iOS set health measurement duration: $e');
+      return false;
+    }
+  }
+
+  /// Android-specific set health measurement duration
+  Future<bool> _setHealthMeasurementDurationAndroid(int durationSeconds) async {
+    try {
+      final result = await bluetoothChannel.invokeMethod<bool>(
+        'setHealthMeasurementDuration',
+        {'duration': durationSeconds},
+      );
+      print(
+        'HealthService: Android set health measurement duration result: $result',
+      );
+      return result ?? false;
+    } catch (e) {
+      print(
+        'HealthService: Error in Android set health measurement duration: $e',
+      );
+      return false;
+    }
+  }
+
+  /// Get heart rate history data from device
+  Future<List<HeartRateReading>?> getHeartRateHistory({
+    required String deviceMac,
+    required DateTime startTime,
+    required DateTime endTime,
+  }) async {
+    try {
+      print(
+        'HealthService: Getting heart rate history from $startTime to $endTime',
+      );
+
+      if (Platform.isIOS) {
+        return await _getHeartRateHistoryIOS(deviceMac, startTime, endTime);
+      } else {
+        return await _getHeartRateHistoryAndroid(deviceMac, startTime, endTime);
+      }
+    } catch (e) {
+      print('HealthService: Error getting heart rate history: $e');
+      return null;
+    }
+  }
+
+  /// Get temperature history data from device
+  Future<List<TemperatureReading>?> getTemperatureHistory({
+    required String deviceMac,
+    required DateTime startTime,
+    required DateTime endTime,
+  }) async {
+    try {
+      print(
+        'HealthService: Getting temperature history from $startTime to $endTime',
+      );
+
+      if (Platform.isIOS) {
+        return await _getTemperatureHistoryIOS(deviceMac, startTime, endTime);
+      } else {
+        return await _getTemperatureHistoryAndroid(
+          deviceMac,
+          startTime,
+          endTime,
+        );
+      }
+    } catch (e) {
+      print('HealthService: Error getting temperature history: $e');
+      return null;
+    }
+  }
+
+  /// iOS-specific get heart rate history
+  Future<List<HeartRateReading>?> _getHeartRateHistoryIOS(
+    String deviceMac,
+    DateTime startTime,
+    DateTime endTime,
+  ) async {
+    try {
+      final result = await _channel.invokeMethod('getHeartRateHistory', {
+        'deviceMac': deviceMac,
+        'startTime': startTime.millisecondsSinceEpoch,
+        'endTime': endTime.millisecondsSinceEpoch,
+      });
+
+      if (result != null) {
+        final List<dynamic> resultList = List<dynamic>.from(result as List);
+        return resultList
+            .map(
+              (data) => HeartRateReading(
+                heartRate: data['hr'] as int,
+                timestamp: DateTime.fromMillisecondsSinceEpoch(
+                  data['timeStamp'] as int,
+                ),
+                userId:
+                    'current_user', // You should get this from your auth system
+              ),
+            )
+            .toList();
+      }
+      return null;
+    } catch (e) {
+      print('HealthService: Error in iOS get heart rate history: $e');
+      return null;
+    }
+  }
+
+  /// Android-specific get heart rate history
+  Future<List<HeartRateReading>?> _getHeartRateHistoryAndroid(
+    String deviceMac,
+    DateTime startTime,
+    DateTime endTime,
+  ) async {
+    try {
+      final result = await bluetoothChannel
+          .invokeMethod<List<dynamic>>('getHeartRateHistory', {
+            'deviceMac': deviceMac,
+            'startTime': startTime.millisecondsSinceEpoch,
+            'endTime': endTime.millisecondsSinceEpoch,
+          });
+
+      if (result != null) {
+        return result
+            .map(
+              (data) => HeartRateReading(
+                heartRate: data['hr'] as int,
+                timestamp: DateTime.fromMillisecondsSinceEpoch(
+                  data['timeStamp'] as int,
+                ),
+                userId:
+                    'current_user', // You should get this from your auth system
+              ),
+            )
+            .toList();
+      }
+      return null;
+    } catch (e) {
+      print('HealthService: Error in Android get heart rate history: $e');
+      return null;
+    }
+  }
+
+  /// iOS-specific get temperature history
+  Future<List<TemperatureReading>?> _getTemperatureHistoryIOS(
+    String deviceMac,
+    DateTime startTime,
+    DateTime endTime,
+  ) async {
+    try {
+      final result = await _channel.invokeMethod('getTemperatureHistory', {
+        'deviceMac': deviceMac,
+        'startTime': startTime.millisecondsSinceEpoch,
+        'endTime': endTime.millisecondsSinceEpoch,
+      });
+
+      if (result != null) {
+        final List<dynamic> resultList = List<dynamic>.from(result as List);
+        return resultList
+            .map(
+              (data) => TemperatureReading(
+                temperature: (data['temperature'] as num).toDouble(),
+                timestamp: DateTime.fromMillisecondsSinceEpoch(
+                  data['timeStamp'] as int,
+                ),
+                userId:
+                    'current_user', // You should get this from your auth system
+              ),
+            )
+            .toList();
+      }
+      return null;
+    } catch (e) {
+      print('HealthService: Error in iOS get temperature history: $e');
+      return null;
+    }
+  }
+
+  /// Android-specific get temperature history
+  Future<List<TemperatureReading>?> _getTemperatureHistoryAndroid(
+    String deviceMac,
+    DateTime startTime,
+    DateTime endTime,
+  ) async {
+    try {
+      final result = await bluetoothChannel
+          .invokeMethod<List<dynamic>>('getTemperatureHistory', {
+            'deviceMac': deviceMac,
+            'startTime': startTime.millisecondsSinceEpoch,
+            'endTime': endTime.millisecondsSinceEpoch,
+          });
+
+      if (result != null) {
+        return result
+            .map(
+              (data) => TemperatureReading(
+                temperature: (data['temperature'] as num).toDouble(),
+                timestamp: DateTime.fromMillisecondsSinceEpoch(
+                  data['timeStamp'] as int,
+                ),
+                userId:
+                    'current_user', // You should get this from your auth system
+              ),
+            )
+            .toList();
+      }
+      return null;
+    } catch (e) {
+      print('HealthService: Error in Android get temperature history: $e');
+      return null;
+    }
+  }
+
+  /// Get SpO2 measurement parameters
+  Future<Map<String, dynamic>?> getSpOMeasurementParam() async {
+    try {
+      print('HealthService: Getting SpO2 measurement parameters...');
+
+      if (Platform.isIOS) {
+        return await _getSpOMeasurementParamIOS();
+      } else {
+        return await _getSpOMeasurementParamAndroid();
+      }
+    } catch (e) {
+      print('HealthService: Error getting SpO2 measurement parameters: $e');
+      return null;
+    }
+  }
+
+  /// Set SpO2 measurement parameters
+  Future<bool> setSpOMeasurementParam(Map<String, dynamic> parameters) async {
+    try {
+      print('HealthService: Setting SpO2 measurement parameters: $parameters');
+
+      if (Platform.isIOS) {
+        return await _setSpOMeasurementParamIOS(parameters);
+      } else {
+        return await _setSpOMeasurementParamAndroid(parameters);
+      }
+    } catch (e) {
+      print('HealthService: Error setting SpO2 measurement parameters: $e');
+      return false;
+    }
+  }
+
+  /// iOS-specific get SpO2 measurement parameters
+  Future<Map<String, dynamic>?> _getSpOMeasurementParamIOS() async {
+    try {
+      final result = await _channel.invokeMethod('getSpOMeasurementParam');
+      print('HealthService: iOS SpO2 measurement parameters: $result');
+
+      // Handle the type casting issue by converting [String: Any] to Map<String, dynamic>
+      if (result != null) {
+        final Map<String, dynamic> convertedResult = Map<String, dynamic>.from(
+          result as Map,
+        );
+        return convertedResult;
+      }
+      return null;
+    } catch (e) {
+      print('HealthService: Error in iOS get SpO2 measurement parameters: $e');
+      return null;
+    }
+  }
+
+  /// Android-specific get SpO2 measurement parameters
+  Future<Map<String, dynamic>?> _getSpOMeasurementParamAndroid() async {
+    try {
+      final result = await bluetoothChannel.invokeMethod<Map<String, dynamic>>(
+        'getSpOMeasurementParam',
+      );
+      print('HealthService: Android SpO2 measurement parameters: $result');
+      return result;
+    } catch (e) {
+      print(
+        'HealthService: Error in Android get SpO2 measurement parameters: $e',
+      );
+      return null;
+    }
+  }
+
+  /// iOS-specific set SpO2 measurement parameters
+  Future<bool> _setSpOMeasurementParamIOS(
+    Map<String, dynamic> parameters,
+  ) async {
+    try {
+      final result = await _channel.invokeMethod<bool>(
+        'setSpOMeasurementParam',
+        {'parameters': parameters},
+      );
+      print(
+        'HealthService: iOS set SpO2 measurement parameters result: $result',
+      );
+      return result ?? false;
+    } catch (e) {
+      print('HealthService: Error in iOS set SpO2 measurement parameters: $e');
+      return false;
+    }
+  }
+
+  /// Android-specific set SpO2 measurement parameters
+  Future<bool> _setSpOMeasurementParamAndroid(
+    Map<String, dynamic> parameters,
+  ) async {
+    try {
+      final result = await bluetoothChannel.invokeMethod<bool>(
+        'setSpOMeasurementParam',
+        {'parameters': parameters},
+      );
+      print(
+        'HealthService: Android set SpO2 measurement parameters result: $result',
+      );
+      return result ?? false;
+    } catch (e) {
+      print(
+        'HealthService: Error in Android set SpO2 measurement parameters: $e',
+      );
+      return false;
+    }
+  }
+
 }

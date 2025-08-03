@@ -73,6 +73,19 @@ import ObjectiveC
     private var reconnectDelay: TimeInterval = 2.0 // Start with 2 seconds
     private var reconnectTimer: Timer?
     private var lastConnectedDeviceMac: String?
+    
+    // Health measurement interval properties
+    private var currentMeasurementInterval: Int = 600 // Default 10 minutes in seconds
+    
+    // SpO2 measurement parameter properties
+    private var currentSpO2Enabled: Bool = true
+    private var currentSpO2Interval: Int = 0 // Default to "Never" (manual only)
+    private var currentSpO2AutoMeasure: Bool = false
+    
+    // UserDefaults keys for SpO2 parameters
+    private let SPO2_ENABLED_KEY = "spo2_enabled"
+    private let SPO2_INTERVAL_KEY = "spo2_interval"
+    private let SPO2_AUTO_MEASURE_KEY = "spo2_auto_measure"
 
     // MARK: - Initialization
     override init() {
@@ -230,6 +243,18 @@ import ObjectiveC
             setAutoReconnection(call: call, result: result)
         case "timestampSync":
             timestampSync(result: result)
+        case "getHealthMeasurementDuration":
+            getHealthMeasurementDuration(result: result)
+        case "setHealthMeasurementDuration":
+            setHealthMeasurementDuration(call: call, result: result)
+        case "getSpOMeasurementParam":
+            getSpOMeasurementParam(result: result)
+        case "setSpOMeasurementParam":
+            setSpOMeasurementParam(call: call, result: result)
+        case "getHeartRateHistory":
+            getHeartRateHistory(call: call, result: result)
+        case "getTemperatureHistory":
+            getTemperatureHistory(call: call, result: result)
         default:
             result(FlutterMethodNotImplemented)
         }
@@ -919,6 +944,13 @@ extension NexRingService: SRBleScanProtocal {
     }
     
     func srBleDidDisconnectPeripheral(_ service: SRBLeService!) {
+        guard let service = service else {
+            print("NexRingService: Disconnect callback received with nil service")
+            return
+        }
+        
+        print("NexRingService: Device disconnected: \(service.macAddress ?? "unknown")")
+        
         if currentDevice?.macAddress == service.macAddress {
             // Store the device for reconnection
             lastConnectedDeviceMac = service.macAddress
@@ -932,9 +964,13 @@ extension NexRingService: SRBleScanProtocal {
             "deviceId": service.macAddress ?? ""
         ])
         
-        // Start auto-reconnection after a delay
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-            self.startAutoReconnection()
+        // Start auto-reconnection after a delay, but only if we have a valid device MAC
+        if let deviceMac = service.macAddress, !deviceMac.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                self.startAutoReconnection()
+            }
+        } else {
+            print("NexRingService: No valid device MAC for reconnection, skipping auto-reconnection")
         }
     }
 }
@@ -1154,6 +1190,13 @@ extension NexRingService: SRBleDataProtocal {
         } else {
             print("NexRingService: Temperature received but no callback stored (spontaneous reading)")
         }
+    }
+    
+    @objc func srBleMeasureDuration(_ duration: Int) {
+        // Handle measurement duration callback from device
+        print("NexRingService: Received measurement duration from device: \(duration) seconds")
+        currentMeasurementInterval = duration
+        print("NexRingService: Updated cached measurement duration to: \(currentMeasurementInterval) seconds")
     }
     
     @objc func srBleHistoryDataProgress(_ percent: Float, isComplete: Bool) {
@@ -1721,18 +1764,24 @@ extension NexRingService {
         }
         
         let deviceToReconnect = lastConnectedDeviceMac ?? currentDevice?.macAddress
-        if deviceToReconnect == nil {
-            print("NexRingService: No device to reconnect to")
+        guard let deviceMac = deviceToReconnect, !deviceMac.isEmpty else {
+            print("NexRingService: No valid device MAC to reconnect to")
             return
         }
         
-        print("NexRingService: Starting auto-reconnection to device: \(deviceToReconnect!)")
+        // Check if central manager is available
+        guard let centralManager = centralManager, centralManager.state == .poweredOn else {
+            print("NexRingService: Central manager not available for reconnection")
+            return
+        }
+        
+        print("NexRingService: Starting auto-reconnection to device: \(deviceMac)")
         isAutoReconnecting = true
         autoReconnectAttempts = 0
         reconnectDelay = 2.0 // Reset delay
         
         // Start first reconnection attempt
-        attemptReconnection(deviceMac: deviceToReconnect!)
+        attemptReconnection(deviceMac: deviceMac)
     }
     
     private func attemptReconnection(deviceMac: String) {
@@ -1756,23 +1805,49 @@ extension NexRingService {
             return
         }
         
-        // Attempt to connect using SDK
+        // Check if we have a valid central manager
+        guard let centralManager = centralManager, centralManager.state == .poweredOn else {
+            print("NexRingService: Central manager not available or not powered on")
+            stopAutoReconnection()
+            return
+        }
+        
+        // Attempt to connect using SDK with proper error handling
         print("NexRingService: Attempting to reconnect to device: \(deviceMac)")
         
-        // Create a device object for reconnection
-        let device = SRBLeService()
-        device.macAddress = deviceMac
-        
-        // Attempt connection
-        ringSDK.connectDevice(device)
-        
-        // Set up timer for next attempt if this one fails
-        reconnectTimer = Timer.scheduledTimer(withTimeInterval: reconnectDelay, repeats: false) { _ in
-            if self.isAutoReconnecting && self.currentDevice == nil {
-                print("NexRingService: Reconnection attempt failed, scheduling next attempt")
-                // Increase delay with exponential backoff
-                self.reconnectDelay = min(self.reconnectDelay * 1.5, 30.0) // Max 30 seconds
-                self.attemptReconnection(deviceMac: deviceMac)
+        do {
+            // Create a device object for reconnection
+            let device = SRBLeService()
+            device.macAddress = deviceMac
+            
+            // Validate device before attempting connection
+            guard device.macAddress != nil && !device.macAddress!.isEmpty else {
+                print("NexRingService: Invalid device MAC address for reconnection")
+                stopAutoReconnection()
+                return
+            }
+            
+            // Attempt connection with error handling
+            let connectionResult = ringSDK.connectDevice(device)
+            print("NexRingService: Connection attempt result: \(connectionResult)")
+            
+            // Set up timer for next attempt if this one fails
+            reconnectTimer = Timer.scheduledTimer(withTimeInterval: reconnectDelay, repeats: false) { _ in
+                if self.isAutoReconnecting && self.currentDevice == nil {
+                    print("NexRingService: Reconnection attempt failed, scheduling next attempt")
+                    // Increase delay with exponential backoff
+                    self.reconnectDelay = min(self.reconnectDelay * 1.5, 30.0) // Max 30 seconds
+                    self.attemptReconnection(deviceMac: deviceMac)
+                }
+            }
+            
+        } catch {
+            print("NexRingService: Error during reconnection attempt: \(error)")
+            // Schedule next attempt with increased delay
+            reconnectTimer = Timer.scheduledTimer(withTimeInterval: reconnectDelay * 2, repeats: false) { _ in
+                if self.isAutoReconnecting {
+                    self.attemptReconnection(deviceMac: deviceMac)
+                }
             }
         }
     }
@@ -1863,6 +1938,278 @@ extension NexRingService {
             
         } catch {
             print("NexRingService: Error in app launch workflow: \(error)")
+        }
+    }
+    
+    // MARK: - Health Measurement Duration Methods
+    
+    private func getHealthMeasurementDuration(result: @escaping FlutterResult) {
+        do {
+            print("NexRingService: Getting health measurement duration...")
+            
+            guard let currentDevice = currentDevice else {
+                print("NexRingService: No device connected for getting measurement duration")
+                result(FlutterError(code: "MEASUREMENT_DURATION_ERROR", message: "No device connected", details: nil))
+                return
+            }
+            
+            // Call iOS SDK method to get measurement duration
+            ringSDK.functionGetDeviceMeasureDuration()
+            
+            // The result will be received via the delegate method srBleMeasureDuration
+            // For now, return the cached value
+            print("NexRingService: Current measurement duration: \(currentMeasurementInterval) seconds")
+            result(currentMeasurementInterval)
+            
+        } catch {
+            print("NexRingService: Error getting health measurement duration: \(error)")
+            result(FlutterError(code: "MEASUREMENT_DURATION_ERROR", message: "Failed to get measurement duration", details: error.localizedDescription))
+        }
+    }
+    
+    private func setHealthMeasurementDuration(call: FlutterMethodCall, result: @escaping FlutterResult) {
+        do {
+            let args = call.arguments as? [String: Any]
+            let duration = args?["duration"] as? Int ?? 60
+            
+            print("NexRingService: Raw args: \(String(describing: args))")
+            print("NexRingService: Duration from args: \(String(describing: args?["duration"]))")
+            print("NexRingService: Setting health measurement duration to \(duration) seconds...")
+            
+            guard let currentDevice = currentDevice else {
+                print("NexRingService: No device connected for setting measurement duration")
+                result(FlutterError(code: "MEASUREMENT_DURATION_ERROR", message: "No device connected", details: nil))
+                return
+            }
+            
+            // Validate duration range (10-180 seconds as per SDK guide)
+            if duration < 10 || duration > 180 {
+                print("NexRingService: Invalid duration value: \(duration) (must be 10-180 seconds)")
+                result(FlutterError(code: "MEASUREMENT_DURATION_ERROR", message: "Invalid duration value (must be 10-180 seconds)", details: nil))
+                return
+            }
+            
+            // Call iOS SDK method to set measurement duration
+            ringSDK.functionSetDeviceMeasureDuration(duration)
+            currentMeasurementInterval = duration
+            print("NexRingService: Measurement duration set successfully to \(duration) seconds")
+            result(true)
+            
+        } catch {
+            print("NexRingService: Error setting health measurement duration: \(error)")
+            result(FlutterError(code: "MEASUREMENT_DURATION_ERROR", message: "Failed to set measurement duration", details: error.localizedDescription))
+        }
+    }
+    
+    // MARK: - SpO2 Measurement Parameter Methods
+    
+    private func getSpOMeasurementParam(result: @escaping FlutterResult) {
+        do {
+            print("NexRingService: Getting SpO2 measurement parameters...")
+            
+            guard let currentDevice = currentDevice else {
+                print("NexRingService: No device connected for getting SpO2 parameters")
+                result(FlutterError(code: "SPO2_PARAM_ERROR", message: "No device connected", details: nil))
+                return
+            }
+            
+            // Try to get current settings from device first using functionGetDeviceMeasureDuration
+            // Note: This function gets the measurement duration, we'll use it as a fallback
+            // The actual SpO2 settings might need to be retrieved differently
+            
+            // Load SpO2 parameters from UserDefaults as fallback
+            let userDefaults = UserDefaults.standard
+            let enabled = userDefaults.object(forKey: SPO2_ENABLED_KEY) as? Bool ?? true
+            let interval = userDefaults.integer(forKey: SPO2_INTERVAL_KEY)
+            let autoMeasure = userDefaults.object(forKey: SPO2_AUTO_MEASURE_KEY) as? Bool ?? false
+            
+            // Update current values
+            currentSpO2Enabled = enabled
+            currentSpO2Interval = interval
+            currentSpO2AutoMeasure = autoMeasure
+            
+            // Return the stored SpO2 parameters
+            let spo2Params: [String: Any] = [
+                "enabled": enabled,
+                "interval": interval,
+                "autoMeasure": autoMeasure
+            ]
+            
+            print("NexRingService: SpO2 measurement parameters: \(spo2Params)")
+            result(spo2Params)
+            
+        } catch {
+            print("NexRingService: Error getting SpO2 measurement parameters: \(error)")
+            result(FlutterError(code: "SPO2_PARAM_ERROR", message: "Failed to get SpO2 measurement parameters", details: error.localizedDescription))
+        }
+    }
+    
+    private func setSpOMeasurementParam(call: FlutterMethodCall, result: @escaping FlutterResult) {
+        do {
+            let args = call.arguments as? [String: Any]
+            let parameters = args?["parameters"] as? [String: Any] ?? [:]
+            
+            print("NexRingService: Setting SpO2 measurement parameters: \(parameters)")
+            
+            guard let currentDevice = currentDevice else {
+                print("NexRingService: No device connected for setting SpO2 parameters")
+                result(FlutterError(code: "SPO2_PARAM_ERROR", message: "No device connected", details: nil))
+                return
+            }
+            
+            // Extract parameters
+            let enabled = parameters["enabled"] as? Bool ?? true
+            let interval = parameters["interval"] as? Int ?? 0
+            let autoMeasure = parameters["autoMeasure"] as? Bool ?? false
+            
+            // Store the SpO2 parameters in UserDefaults for persistence
+            let userDefaults = UserDefaults.standard
+            userDefaults.set(enabled, forKey: SPO2_ENABLED_KEY)
+            userDefaults.set(interval, forKey: SPO2_INTERVAL_KEY)
+            userDefaults.set(autoMeasure, forKey: SPO2_AUTO_MEASURE_KEY)
+            userDefaults.synchronize()
+            
+            // Update current values
+            currentSpO2Enabled = enabled
+            currentSpO2Interval = interval
+            currentSpO2AutoMeasure = autoMeasure
+            
+            print("NexRingService: SpO2 parameters stored persistently - enabled: \(enabled), interval: \(interval), autoMeasure: \(autoMeasure)")
+            
+            // If interval is 0 (Never), disable auto measurement
+            if interval == 0 {
+                print("NexRingService: SpO2 interval set to 0 (Never), disabling auto measurement")
+                currentSpO2AutoMeasure = false
+                userDefaults.set(false, forKey: SPO2_AUTO_MEASURE_KEY)
+                userDefaults.synchronize()
+            }
+            
+            // Call SDK method to set SpO2 parameters on device using functionSettingOxygenMeasure
+            if enabled && interval > 0 {
+                // Set 24-hour measurement window (00:00 to 23:59)
+                let success = ringSDK.functionSettingOxygenMeasure(
+                    0,      // startHor
+                    startMin: 0,
+                    startSec: 0,
+                    endhor: 23,
+                    endMin: 59,
+                    endSec: 59,
+                    interval: UInt(interval),
+                    isOn: true
+                )
+                
+                if success {
+                    print("NexRingService: SpO2 measurement parameters set successfully on device")
+                    result(true)
+                } else {
+                    print("NexRingService: Failed to set SpO2 measurement parameters on device")
+                    result(FlutterError(code: "SPO2_PARAM_ERROR", message: "Failed to set SpO2 parameters on device", details: nil))
+                }
+            } else {
+                // Disable SpO2 measurement
+                let success = ringSDK.functionSettingOxygenMeasure(
+                    0,      // startHor
+                    startMin: 0,
+                    startSec: 0,
+                    endhor: 23,
+                    endMin: 59,
+                    endSec: 59,
+                    interval: 0,
+                    isOn: false
+                )
+                
+                if success {
+                    print("NexRingService: SpO2 measurement disabled successfully")
+                    result(true)
+                } else {
+                    print("NexRingService: Failed to disable SpO2 measurement")
+                    result(FlutterError(code: "SPO2_PARAM_ERROR", message: "Failed to disable SpO2 measurement", details: nil))
+                }
+            }
+            
+        } catch {
+            print("NexRingService: Error setting SpO2 measurement parameters: \(error)")
+            result(FlutterError(code: "SPO2_PARAM_ERROR", message: "Failed to set SpO2 measurement parameters", details: error.localizedDescription))
+        }
+    }
+    
+    private func getHeartRateHistory(call: FlutterMethodCall, result: @escaping FlutterResult) {
+        do {
+            print("NexRingService: Getting heart rate history...")
+            
+            guard let currentDevice = currentDevice else {
+                print("NexRingService: No device connected for getting heart rate history")
+                result(FlutterError(code: "HEART_RATE_HISTORY_ERROR", message: "No device connected", details: nil))
+                return
+            }
+            
+            let args = call.arguments as? [String: Any]
+            let deviceMac = args?["deviceMac"] as? String ?? ""
+            let startTime = args?["startTime"] as? Int64 ?? 0
+            let endTime = args?["endTime"] as? Int64 ?? 0
+            
+            print("NexRingService: Getting heart rate history from \(startTime) to \(endTime)")
+            
+            // Convert timestamps to Date objects
+            let startDate = Date(timeIntervalSince1970: TimeInterval(startTime / 1000))
+            let endDate = Date(timeIntervalSince1970: TimeInterval(endTime / 1000))
+            
+            // Query heart rate data using iOS SDK
+            DBHeartRate.query(by: deviceMac, begin: startDate, end: endDate, orderBeTimeDesc: false) { results, maxHr, minHr, avgHr in
+                let heartRateArray = results as? [DBHeartRate] ?? []
+                let heartRateList = heartRateArray.map { hr in
+                    return [
+                        "hr": hr.value.intValue,
+                        "timeStamp": Int64(hr.time.timeIntervalSince1970) * 1000
+                    ]
+                }
+                print("NexRingService: Retrieved \(heartRateList.count) heart rate readings")
+                result(heartRateList)
+            }
+            
+        } catch {
+            print("NexRingService: Error getting heart rate history: \(error)")
+            result(FlutterError(code: "HEART_RATE_HISTORY_ERROR", message: "Failed to get heart rate history", details: error.localizedDescription))
+        }
+    }
+    
+    private func getTemperatureHistory(call: FlutterMethodCall, result: @escaping FlutterResult) {
+        do {
+            print("NexRingService: Getting temperature history...")
+            
+            guard let currentDevice = currentDevice else {
+                print("NexRingService: No device connected for getting temperature history")
+                result(FlutterError(code: "TEMPERATURE_HISTORY_ERROR", message: "No device connected", details: nil))
+                return
+            }
+            
+            let args = call.arguments as? [String: Any]
+            let deviceMac = args?["deviceMac"] as? String ?? ""
+            let startTime = args?["startTime"] as? Int64 ?? 0
+            let endTime = args?["endTime"] as? Int64 ?? 0
+            
+            print("NexRingService: Getting temperature history from \(startTime) to \(endTime)")
+            
+            // Convert timestamps to Date objects
+            let startDate = Date(timeIntervalSince1970: TimeInterval(startTime / 1000))
+            let endDate = Date(timeIntervalSince1970: TimeInterval(endTime / 1000))
+            
+            // Query temperature data using iOS SDK
+            DBThermemoter.query(by: deviceMac, begin: startDate, end: endDate, orderBeTimeDesc: false) { results, maxT, minT, avgT in
+                let tempArray = results as? [DBThermemoter] ?? []
+                let temperatureList = tempArray.map { temp in
+                    return [
+                        "temperature": temp.value.doubleValue,
+                        "timeStamp": Int64(temp.time.timeIntervalSince1970) * 1000
+                    ]
+                }
+                print("NexRingService: Retrieved \(temperatureList.count) temperature readings")
+                result(temperatureList)
+            }
+            
+        } catch {
+            print("NexRingService: Error getting temperature history: \(error)")
+            result(FlutterError(code: "TEMPERATURE_HISTORY_ERROR", message: "Failed to get temperature history", details: error.localizedDescription))
         }
     }
 } 

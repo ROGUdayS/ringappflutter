@@ -39,6 +39,7 @@ class HealthChartWidget extends StatefulWidget {
 class _HealthChartWidgetState extends State<HealthChartWidget> {
   TimeFilter _selectedFilter = TimeFilter.oneDay;
   List<FlSpot> _chartData = [];
+  List<dynamic> _filteredData = []; // Store filtered data for tooltips
 
   @override
   void initState() {
@@ -60,6 +61,7 @@ class _HealthChartWidgetState extends State<HealthChartWidget> {
 
     // Only update if data actually changed
     if (_hasDataChanged(newChartData)) {
+      _filteredData = filteredData;
       _chartData = newChartData;
       setState(() {});
     }
@@ -234,6 +236,25 @@ class _HealthChartWidgetState extends State<HealthChartWidget> {
     }
   }
 
+  // Find the data point closest to the given x position
+  dynamic _findDataPointAtX(double x) {
+    if (_filteredData.isEmpty) return null;
+
+    // Find the closest data point
+    double minDistance = double.infinity;
+    dynamic closestData = null;
+
+    for (int i = 0; i < _chartData.length && i < _filteredData.length; i++) {
+      final distance = (x - _chartData[i].x).abs();
+      if (distance < minDistance) {
+        minDistance = distance;
+        closestData = _filteredData[i];
+      }
+    }
+
+    return closestData;
+  }
+
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -350,6 +371,42 @@ class _HealthChartWidgetState extends State<HealthChartWidget> {
                       maxX: _getMaxX(),
                       minY: widget.minValue,
                       maxY: widget.maxValue,
+                      lineTouchData: LineTouchData(
+                        enabled: true,
+                        touchTooltipData: LineTouchTooltipData(
+                          tooltipBorder: BorderSide(
+                            color: const Color(0xFF4ECDC4),
+                          ),
+                          tooltipRoundedRadius: 8,
+                          tooltipPadding: const EdgeInsets.all(8),
+                          tooltipMargin: 8,
+                          getTooltipItems: (List<LineBarSpot> touchedBarSpots) {
+                            return touchedBarSpots.map((barSpot) {
+                              final dataPoint = _findDataPointAtX(barSpot.x);
+                              if (dataPoint == null) return null;
+
+                              String value = '';
+                              if (dataPoint is HeartRateReading) {
+                                value = '${dataPoint.heartRate} BPM';
+                              } else if (dataPoint is SpO2Reading) {
+                                value = '${dataPoint.spo2}%';
+                              } else if (dataPoint is TemperatureReading) {
+                                value =
+                                    '${dataPoint.temperature.toStringAsFixed(1)}°C';
+                              }
+
+                              return LineTooltipItem(
+                                '${widget.formatTimestamp(dataPoint.timestamp)}\n$value',
+                                const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              );
+                            }).toList();
+                          },
+                        ),
+                      ),
                       lineBarsData: [
                         LineChartBarData(
                           spots: _chartData,
@@ -360,9 +417,19 @@ class _HealthChartWidgetState extends State<HealthChartWidget> {
                               widget.lineColor.withOpacity(0.3),
                             ],
                           ),
-                          barWidth: 3,
+                          barWidth: 2,
                           isStrokeCapRound: true,
-                          dotData: const FlDotData(show: false),
+                          dotData: FlDotData(
+                            show: true,
+                            getDotPainter: (spot, percent, barData, index) {
+                              return FlDotCirclePainter(
+                                radius: 4,
+                                color: widget.lineColor,
+                                strokeWidth: 2,
+                                strokeColor: Colors.white,
+                              );
+                            },
+                          ),
                           belowBarData: BarAreaData(
                             show: true,
                             gradient: LinearGradient(

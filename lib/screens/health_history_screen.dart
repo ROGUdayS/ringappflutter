@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/health_provider.dart';
+import '../providers/bluetooth_provider.dart';
 import '../models/health_data.dart';
 
 class HealthHistoryScreen extends StatefulWidget {
@@ -18,6 +19,55 @@ class _HealthHistoryScreenState extends State<HealthHistoryScreen>
   void initState() {
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
+    _loadHealthData();
+  }
+
+  Future<void> _loadHealthData() async {
+    try {
+      final healthProvider = Provider.of<HealthProvider>(
+        context,
+        listen: false,
+      );
+      final bluetoothProvider = Provider.of<BluetoothProvider>(
+        context,
+        listen: false,
+      );
+
+      // Get connected device ID
+      String? deviceMac;
+      if (bluetoothProvider.isConnected) {
+        deviceMac = bluetoothProvider.connectedDeviceId;
+      }
+
+      if (deviceMac != null) {
+        // Load data from the last 7 days
+        final endTime = DateTime.now();
+        final startTime = endTime.subtract(const Duration(days: 7));
+
+        // Load heart rate and temperature history
+        await healthProvider.loadHeartRateHistory(
+          deviceMac: deviceMac,
+          startTime: startTime,
+          endTime: endTime,
+        );
+
+        await healthProvider.loadTemperatureHistory(
+          deviceMac: deviceMac,
+          startTime: startTime,
+          endTime: endTime,
+        );
+
+        print('HealthHistoryScreen: Health data loaded successfully');
+      } else {
+        print(
+          'HealthHistoryScreen: No device connected, loading from app storage only',
+        );
+        // Load from app storage only if no device connected
+        await healthProvider.refreshDataAfterSync();
+      }
+    } catch (e) {
+      print('HealthHistoryScreen: Error loading health data: $e');
+    }
   }
 
   @override

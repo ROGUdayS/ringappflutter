@@ -997,6 +997,46 @@ class IOSConnectionProvider extends ChangeNotifier {
     });
   }
 
+  /// Get health measurement duration from device
+  Future<int?> getHealthMeasurementDuration() async {
+    if (!_isInitialized || !isConnected) {
+      print(
+        'IOSConnectionProvider: Cannot get measurement duration - not connected',
+      );
+      return null;
+    }
+
+    try {
+      final duration = await _nexRingService.getHealthMeasurementDuration();
+      print('IOSConnectionProvider: Retrieved measurement duration: $duration');
+      return duration;
+    } catch (e) {
+      print('IOSConnectionProvider: Error getting measurement duration: $e');
+      return null;
+    }
+  }
+
+  /// Set health measurement duration on device
+  Future<bool> setHealthMeasurementDuration(int durationSeconds) async {
+    if (!_isInitialized || !isConnected) {
+      print(
+        'IOSConnectionProvider: Cannot set measurement duration - not connected',
+      );
+      return false;
+    }
+
+    try {
+      final success = await _nexRingService.setHealthMeasurementDuration(
+        durationSeconds,
+      );
+      print('IOSConnectionProvider: Set measurement duration result: $success');
+      return success;
+    } catch (e) {
+      print('IOSConnectionProvider: Error setting measurement duration: $e');
+      return false;
+    }
+  }
+
   @override
   void dispose() {
     _nexRingService.dispose();

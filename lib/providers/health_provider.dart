@@ -64,8 +64,19 @@ class HealthProvider extends ChangeNotifier {
 
   /// Set the current user ID and load their data
   Future<void> setCurrentUser(String userId) async {
+    print('HealthProvider: Setting current user ID: $userId');
     _currentUserId = userId;
     await _loadUserData();
+  }
+
+  /// Get the current user ID, with fallback to default if none is set
+  String _getCurrentUserId() {
+    if (_currentUserId != null) {
+      return _currentUserId!;
+    }
+    // Fallback to a default user ID if none is set
+    print('HealthProvider: No user ID set, using default user ID');
+    return 'default_user';
   }
 
   /// Load all data for the current user
@@ -136,7 +147,7 @@ class HealthProvider extends ChangeNotifier {
         },
       );
 
-      if (temperature != null && _currentUserId != null) {
+      if (temperature != null) {
         _latestTemperature = temperature;
         _temperatureTimestamp = DateTime.now();
 
@@ -144,7 +155,7 @@ class HealthProvider extends ChangeNotifier {
         final reading = TemperatureReading(
           temperature: temperature,
           timestamp: _temperatureTimestamp!,
-          userId: _currentUserId!,
+          userId: _getCurrentUserId(),
         );
 
         // Add to history
@@ -163,9 +174,7 @@ class HealthProvider extends ChangeNotifier {
         // Notify listeners immediately after updating the temperature
         notifyListeners();
       } else {
-        print(
-          'HealthProvider: Temperature measurement returned null or no user ID',
-        );
+        print('HealthProvider: Temperature measurement returned null');
         // Notify listeners even when measurement fails to clear loading state
         notifyListeners();
       }
@@ -193,11 +202,8 @@ class HealthProvider extends ChangeNotifier {
       return;
     }
 
-    // Check if user ID is available
-    if (_currentUserId == null) {
-      print('HealthProvider: Cannot measure SpO2 - no user ID available');
-      return;
-    }
+    // Use fallback user ID if none is set
+    final userId = _getCurrentUserId();
 
     _isMeasuringSpO2 = true;
     notifyListeners();
@@ -219,7 +225,7 @@ class HealthProvider extends ChangeNotifier {
         final reading = SpO2Reading(
           spo2: spo2,
           timestamp: _spo2Timestamp!,
-          userId: _currentUserId!,
+          userId: userId,
         );
 
         // Add to history
@@ -364,11 +370,8 @@ class HealthProvider extends ChangeNotifier {
       return;
     }
 
-    // Check if user ID is available
-    if (_currentUserId == null) {
-      print('HealthProvider: Cannot measure heart rate - no user ID available');
-      return;
-    }
+    // Use fallback user ID if none is set
+    final userId = _getCurrentUserId();
 
     _isMeasuringHeartRate = true;
     notifyListeners();
@@ -392,7 +395,7 @@ class HealthProvider extends ChangeNotifier {
         final reading = HeartRateReading(
           heartRate: heartRate,
           timestamp: _heartRateTimestamp!,
-          userId: _currentUserId!,
+          userId: userId,
         );
 
         // Add to history
@@ -521,6 +524,20 @@ class HealthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Set connection status and sync data if connected
+  Future<void> setConnectionStatusAndSync(
+    bool connected,
+    String? deviceMac,
+  ) async {
+    _isConnected = connected;
+    notifyListeners();
+
+    // If connected and device MAC is available, sync data
+    if (connected && deviceMac != null) {
+      await syncDataFromDevice(deviceMac);
+    }
+  }
+
   Future<void> _loadTemperatureHistory() async {
     if (_currentUserId == null) return;
 
@@ -634,26 +651,47 @@ class HealthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Clear all health data for the current user
+  /// Clear all health data for the current user (both local and synced data)
   Future<void> clearAllHealthData() async {
-    if (_currentUserId != null) {
-      await _storageService.clearUserData(_currentUserId!);
+    try {
+      print(
+        'HealthProvider: Clearing all health data for user: $_currentUserId',
+      );
+
+      // Clear all data from local storage (both manual and synced data)
+      if (_currentUserId != null) {
+        await _storageService.clearUserData(_currentUserId!);
+        print('HealthProvider: Cleared health data from local storage');
+      }
+
+      // Clear all in-memory data
+      _temperatureHistory.clear();
+      _spo2History.clear();
+      _heartRateHistory.clear();
+      print('HealthProvider: Cleared in-memory health data');
+
+      // Reset latest readings
+      _latestTemperature = null;
+      _temperatureTimestamp = null;
+      _latestSpO2 = null;
+      _spo2Timestamp = null;
+      _latestHeartRate = null;
+      _heartRateTimestamp = null;
+      print('HealthProvider: Reset latest readings');
+
+      // Reset measurement states
+      _isMeasuringHeartRate = false;
+      _isMeasuringTemperature = false;
+      _isMeasuringSpO2 = false;
+      print('HealthProvider: Reset measurement states');
+
+      // Notify listeners to update UI
+      notifyListeners();
+      print('HealthProvider: All health data cleared successfully');
+    } catch (e) {
+      print('HealthProvider: Error clearing health data: $e');
+      rethrow;
     }
-
-    // Clear all in-memory data
-    _temperatureHistory.clear();
-    _spo2History.clear();
-    _heartRateHistory.clear();
-
-    // Reset latest readings
-    _latestTemperature = null;
-    _temperatureTimestamp = null;
-    _latestSpO2 = null;
-    _spo2Timestamp = null;
-    _latestHeartRate = null;
-    _heartRateTimestamp = null;
-
-    notifyListeners();
   }
 
   /// Set the charging status of the device
@@ -661,6 +699,51 @@ class HealthProvider extends ChangeNotifier {
   void setChargingStatus(bool isCharging) {
     _isCharging = isCharging;
     notifyListeners();
+  }
+
+  /// Sync data from device when connection is established
+  Future<void> syncDataFromDevice(String deviceMac) async {
+    try {
+      print('HealthProvider: Syncing data from device: $deviceMac');
+
+      // Load last 24 hours of data for both heart rate and temperature
+      final endTime = DateTime.now();
+      final startTime = endTime.subtract(const Duration(hours: 24));
+
+      // Load heart rate history
+      await loadHeartRateHistory(
+        deviceMac: deviceMac,
+        startTime: startTime,
+        endTime: endTime,
+      );
+
+      // Load temperature history
+      await loadTemperatureHistory(
+        deviceMac: deviceMac,
+        startTime: startTime,
+        endTime: endTime,
+      );
+
+      print('HealthProvider: Data sync completed successfully');
+    } catch (e) {
+      print('HealthProvider: Error syncing data from device: $e');
+    }
+  }
+
+  /// Refresh data after comprehensive sync
+  Future<void> refreshDataAfterSync() async {
+    try {
+      print('HealthProvider: Refreshing data after comprehensive sync');
+
+      // Load the latest data from app storage (which now includes synced data)
+      await _loadUserData();
+
+      print(
+        'HealthProvider: Data refresh completed - loaded data from app storage',
+      );
+    } catch (e) {
+      print('HealthProvider: Error refreshing data after sync: $e');
+    }
   }
 
   /// Check if health measurements are allowed
@@ -683,5 +766,214 @@ class HealthProvider extends ChangeNotifier {
       return 'Device is charging';
     }
     return null;
+  }
+
+  /// Get current health measurement duration (interval)
+  Future<int?> getHealthMeasurementDuration() async {
+    try {
+      print('HealthProvider: Getting health measurement duration...');
+      final duration = await _healthService.getHealthMeasurementDuration();
+      print('HealthProvider: Health measurement duration: $duration seconds');
+      return duration;
+    } catch (e) {
+      print('HealthProvider: Error getting health measurement duration: $e');
+      return null;
+    }
+  }
+
+  /// Set health measurement duration (interval)
+  Future<bool> setHealthMeasurementDuration(int durationSeconds) async {
+    try {
+      print(
+        'HealthProvider: Setting health measurement duration to $durationSeconds seconds...',
+      );
+      final success = await _healthService.setHealthMeasurementDuration(
+        durationSeconds,
+      );
+      if (success) {
+        print('HealthProvider: Health measurement duration set successfully');
+      } else {
+        print('HealthProvider: Failed to set health measurement duration');
+      }
+      return success;
+    } catch (e) {
+      print('HealthProvider: Error setting health measurement duration: $e');
+      return false;
+    }
+  }
+
+  /// Load heart rate history from both app storage and device
+  Future<void> loadHeartRateHistory({
+    required String deviceMac,
+    required DateTime startTime,
+    required DateTime endTime,
+  }) async {
+    try {
+      print(
+        'HealthProvider: Loading heart rate history from app storage and device...',
+      );
+
+      // Load from app storage (manual readings + previously synced data)
+      final appStorageReadings = await _storageService.getHeartRateReadings(
+        _getCurrentUserId(),
+        startDate: startTime,
+        endDate: endTime,
+      );
+
+      // Load from device (new synced data)
+      final deviceReadings = await _healthService.getHeartRateHistory(
+        deviceMac: deviceMac,
+        startTime: startTime,
+        endTime: endTime,
+      );
+
+      // Combine both sources
+      final allReadings = <HeartRateReading>[];
+
+      // Add app storage readings
+      if (appStorageReadings != null) {
+        allReadings.addAll(appStorageReadings);
+        print(
+          'HealthProvider: Loaded ${appStorageReadings.length} readings from app storage',
+        );
+      }
+
+      // Add device readings (avoid duplicates by checking timestamps)
+      if (deviceReadings != null) {
+        for (final deviceReading in deviceReadings) {
+          // Check if this reading already exists in app storage
+          final exists = allReadings.any(
+            (appReading) =>
+                appReading.timestamp
+                        .difference(deviceReading.timestamp)
+                        .abs()
+                        .inMinutes <
+                    1 &&
+                appReading.heartRate == deviceReading.heartRate,
+          );
+
+          if (!exists) {
+            allReadings.add(deviceReading);
+          }
+        }
+        print(
+          'HealthProvider: Added ${deviceReadings.length} new readings from device',
+        );
+      }
+
+      // Sort by timestamp
+      allReadings.sort((a, b) => a.timestamp.compareTo(b.timestamp));
+
+      _heartRateHistory = allReadings;
+      print(
+        'HealthProvider: Combined ${allReadings.length} heart rate readings total',
+      );
+      notifyListeners();
+    } catch (e) {
+      print('HealthProvider: Error loading heart rate history: $e');
+    }
+  }
+
+  /// Load temperature history from both app storage and device
+  Future<void> loadTemperatureHistory({
+    required String deviceMac,
+    required DateTime startTime,
+    required DateTime endTime,
+  }) async {
+    try {
+      print(
+        'HealthProvider: Loading temperature history from app storage and device...',
+      );
+
+      // Load from app storage (manual readings + previously synced data)
+      final appStorageReadings = await _storageService.getTemperatureReadings(
+        _getCurrentUserId(),
+        startDate: startTime,
+        endDate: endTime,
+      );
+
+      // Load from device (new synced data)
+      final deviceReadings = await _healthService.getTemperatureHistory(
+        deviceMac: deviceMac,
+        startTime: startTime,
+        endTime: endTime,
+      );
+
+      // Combine both sources
+      final allReadings = <TemperatureReading>[];
+
+      // Add app storage readings
+      if (appStorageReadings != null) {
+        allReadings.addAll(appStorageReadings);
+        print(
+          'HealthProvider: Loaded ${appStorageReadings.length} readings from app storage',
+        );
+      }
+
+      // Add device readings (avoid duplicates by checking timestamps)
+      if (deviceReadings != null) {
+        for (final deviceReading in deviceReadings) {
+          // Check if this reading already exists in app storage
+          final exists = allReadings.any(
+            (appReading) =>
+                appReading.timestamp
+                        .difference(deviceReading.timestamp)
+                        .abs()
+                        .inMinutes <
+                    1 &&
+                (appReading.temperature - deviceReading.temperature).abs() <
+                    0.1,
+          );
+
+          if (!exists) {
+            allReadings.add(deviceReading);
+          }
+        }
+        print(
+          'HealthProvider: Added ${deviceReadings.length} new readings from device',
+        );
+      }
+
+      // Sort by timestamp
+      allReadings.sort((a, b) => a.timestamp.compareTo(b.timestamp));
+
+      _temperatureHistory = allReadings;
+      print(
+        'HealthProvider: Combined ${allReadings.length} temperature readings total',
+      );
+      notifyListeners();
+    } catch (e) {
+      print('HealthProvider: Error loading temperature history: $e');
+    }
+  }
+
+  /// Get SpO2 measurement parameters
+  Future<Map<String, dynamic>?> getSpOMeasurementParam() async {
+    try {
+      print('HealthProvider: Getting SpO2 measurement parameters...');
+      final parameters = await _healthService.getSpOMeasurementParam();
+      print('HealthProvider: SpO2 measurement parameters: $parameters');
+      return parameters;
+    } catch (e) {
+      print('HealthProvider: Error getting SpO2 measurement parameters: $e');
+      return null;
+    }
+  }
+
+  /// Set SpO2 measurement parameters
+  Future<bool> setSpOMeasurementParam(Map<String, dynamic> parameters) async {
+    try {
+      print('HealthProvider: Setting SpO2 measurement parameters: $parameters');
+      final success = await _healthService.setSpOMeasurementParam(parameters);
+      if (success) {
+        print('HealthProvider: SpO2 measurement parameters set successfully');
+      } else {
+        print('HealthProvider: Failed to set SpO2 measurement parameters');
+      }
+      return success;
+    } catch (e) {
+      print('HealthProvider: Error setting SpO2 measurement parameters: $e');
+      return false;
+    }
   }
 }

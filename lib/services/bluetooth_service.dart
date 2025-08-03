@@ -600,7 +600,9 @@ class BluetoothService {
       if (Platform.isIOS) {
         // For iOS, we'll test the NexRingService instead
         final result = await _nexRingService.initialize();
-        return result ? 'NexRingService is working!' : 'NexRingService failed to initialize';
+        return result
+            ? 'NexRingService is working!'
+            : 'NexRingService failed to initialize';
       }
       return null;
     } catch (e) {
@@ -847,6 +849,45 @@ class BluetoothService {
       return false;
     } catch (e) {
       print('Error checking background service status: $e');
+      return false;
+    }
+  }
+
+  /// Get health measurement duration from device
+  Future<int?> getHealthMeasurementDuration() async {
+    try {
+      if (Platform.isAndroid) {
+        final result = await _channel.invokeMethod(
+          'getHealthMeasurementDuration',
+        );
+        return result as int?;
+      } else if (Platform.isIOS) {
+        return await _nexRingService.getHealthMeasurementDuration();
+      }
+      return null;
+    } catch (e) {
+      print('Error getting health measurement duration: $e');
+      return null;
+    }
+  }
+
+  /// Set health measurement duration on device
+  Future<bool> setHealthMeasurementDuration(int durationSeconds) async {
+    try {
+      if (Platform.isAndroid) {
+        final result = await _channel.invokeMethod(
+          'setHealthMeasurementDuration',
+          durationSeconds,
+        );
+        return result ?? false;
+      } else if (Platform.isIOS) {
+        return await _nexRingService.setHealthMeasurementDuration(
+          durationSeconds,
+        );
+      }
+      return false;
+    } catch (e) {
+      print('Error setting health measurement duration: $e');
       return false;
     }
   }

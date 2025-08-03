@@ -449,10 +449,13 @@ class LocalStorageService {
     await saveUserProfile(newProfile);
   }
 
-  /// Clear all data for a user
+  /// Clear all health data for a user (preserves user profile and device data)
   Future<void> clearUserData(String userId) async {
     if (_database == null) await initialize();
 
+    print('LocalStorageService: Clearing health data for user: $userId');
+
+    // Clear only health data, preserve user profile and device data
     await _database!.delete(
       'temperature_readings',
       where: 'user_id = ?',
@@ -477,9 +480,10 @@ class LocalStorageService {
       whereArgs: [userId],
     );
 
-    // Clear user profile
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_userProfileKey);
+    // Note: User profile is preserved - only health data is cleared
+    print(
+      'LocalStorageService: Health data cleared successfully for user: $userId',
+    );
   }
 
   /// Get data statistics for a user
@@ -550,11 +554,10 @@ class LocalStorageService {
   Future<void> saveUserPersonalProfile(UserProfile profile) async {
     final prefs = await SharedPreferences.getInstance();
     final userSpecificKey = '${_userPersonalProfileKey}_${profile.userId}';
-    await prefs.setString(
-      userSpecificKey,
-      jsonEncode(profile.toJson()),
+    await prefs.setString(userSpecificKey, jsonEncode(profile.toJson()));
+    print(
+      'LocalStorageService: Saved profile for user ${profile.userId} with key: $userSpecificKey',
     );
-    print('LocalStorageService: Saved profile for user ${profile.userId} with key: $userSpecificKey');
   }
 
   /// Get user personal profile from SharedPreferences
@@ -563,7 +566,9 @@ class LocalStorageService {
     final userSpecificKey = '${_userPersonalProfileKey}_$userId';
     final profileJson = prefs.getString(userSpecificKey);
 
-    print('LocalStorageService: Loading profile for user $userId with key: $userSpecificKey');
+    print(
+      'LocalStorageService: Loading profile for user $userId with key: $userSpecificKey',
+    );
     print('LocalStorageService: Profile JSON: $profileJson');
 
     if (profileJson != null) {
