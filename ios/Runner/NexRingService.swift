@@ -58,6 +58,7 @@ import ObjectiveC
     private var temperatureResultCallback: FlutterResult?
     private var spo2ResultCallback: FlutterResult?
     private var heartRateResultCallback: FlutterResult?
+    private var measurementDurationCallback: FlutterResult?
     
     // Sync data properties
     private var syncResultCallback: FlutterResult?
@@ -90,7 +91,25 @@ import ObjectiveC
     // MARK: - Initialization
     override init() {
         super.init()
+        loadStoredSpO2Settings()
         setupNexRingSDK()
+    }
+    
+    private func loadStoredSpO2Settings() {
+        let userDefaults = UserDefaults.standard
+        currentSpO2Enabled = userDefaults.object(forKey: SPO2_ENABLED_KEY) as? Bool ?? true
+        currentSpO2Interval = userDefaults.integer(forKey: SPO2_INTERVAL_KEY)
+        currentSpO2AutoMeasure = userDefaults.object(forKey: SPO2_AUTO_MEASURE_KEY) as? Bool ?? false
+        
+        print("NexRingService: Loaded stored SpO2 settings - enabled: \(currentSpO2Enabled), interval: \(currentSpO2Interval), autoMeasure: \(currentSpO2AutoMeasure)")
+        
+        // If no stored interval, set a default
+        if currentSpO2Interval == 0 && currentSpO2Enabled {
+            currentSpO2Interval = 60 // Default to 60 minutes
+            userDefaults.set(60, forKey: SPO2_INTERVAL_KEY)
+            userDefaults.synchronize()
+            print("NexRingService: Set default SpO2 interval to 60 minutes")
+        }
     }
     
     private func setupNexRingSDK() {
@@ -249,6 +268,8 @@ import ObjectiveC
             setHealthMeasurementDuration(call: call, result: result)
         case "getSpOMeasurementParam":
             getSpOMeasurementParam(result: result)
+        case "clearSpO2Settings":
+            clearSpO2Settings(result: result)
         case "setSpOMeasurementParam":
             setSpOMeasurementParam(call: call, result: result)
         case "getHeartRateHistory":
@@ -1197,6 +1218,13 @@ extension NexRingService: SRBleDataProtocal {
         print("NexRingService: Received measurement duration from device: \(duration) seconds")
         currentMeasurementInterval = duration
         print("NexRingService: Updated cached measurement duration to: \(currentMeasurementInterval) seconds")
+        
+        // Call the stored callback if available
+        if let callback = measurementDurationCallback {
+            print("NexRingService: Calling measurement duration callback with value: \(duration)")
+            measurementDurationCallback = nil
+            callback(duration)
+        }
     }
     
     @objc func srBleHistoryDataProgress(_ percent: Float, isComplete: Bool) {
@@ -1953,13 +1981,20 @@ extension NexRingService {
                 return
             }
             
+            // Store the callback to be called when device responds
+            measurementDurationCallback = result
+            
             // Call iOS SDK method to get measurement duration
             ringSDK.functionGetDeviceMeasureDuration()
             
-            // The result will be received via the delegate method srBleMeasureDuration
-            // For now, return the cached value
-            print("NexRingService: Current measurement duration: \(currentMeasurementInterval) seconds")
-            result(currentMeasurementInterval)
+            // Set a timeout to prevent hanging
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) { [weak self] in
+                if let callback = self?.measurementDurationCallback {
+                    print("NexRingService: Measurement duration request timed out, returning cached value")
+                    self?.measurementDurationCallback = nil
+                    callback(self?.currentMeasurementInterval ?? 60)
+                }
+            }
             
         } catch {
             print("NexRingService: Error getting health measurement duration: \(error)")
@@ -2017,16 +2052,10 @@ extension NexRingService {
             // Note: This function gets the measurement duration, we'll use it as a fallback
             // The actual SpO2 settings might need to be retrieved differently
             
-            // Load SpO2 parameters from UserDefaults as fallback
-            let userDefaults = UserDefaults.standard
-            let enabled = userDefaults.object(forKey: SPO2_ENABLED_KEY) as? Bool ?? true
-            let interval = userDefaults.integer(forKey: SPO2_INTERVAL_KEY)
-            let autoMeasure = userDefaults.object(forKey: SPO2_AUTO_MEASURE_KEY) as? Bool ?? false
-            
-            // Update current values
-            currentSpO2Enabled = enabled
-            currentSpO2Interval = interval
-            currentSpO2AutoMeasure = autoMeasure
+            // Use current class properties (loaded from UserDefaults during initialization)
+            let enabled = currentSpO2Enabled
+            let interval = currentSpO2Interval
+            let autoMeasure = currentSpO2AutoMeasure
             
             // Return the stored SpO2 parameters
             let spo2Params: [String: Any] = [
@@ -2042,6 +2071,24 @@ extension NexRingService {
             print("NexRingService: Error getting SpO2 measurement parameters: \(error)")
             result(FlutterError(code: "SPO2_PARAM_ERROR", message: "Failed to get SpO2 measurement parameters", details: error.localizedDescription))
         }
+    }
+    
+    // MARK: - Debug Methods
+    
+    private func clearSpO2Settings(result: @escaping FlutterResult) {
+        let userDefaults = UserDefaults.standard
+        userDefaults.removeObject(forKey: SPO2_ENABLED_KEY)
+        userDefaults.removeObject(forKey: SPO2_INTERVAL_KEY)
+        userDefaults.removeObject(forKey: SPO2_AUTO_MEASURE_KEY)
+        userDefaults.synchronize()
+        
+        // Reset class properties
+        currentSpO2Enabled = true
+        currentSpO2Interval = 0
+        currentSpO2AutoMeasure = false
+        
+        print("NexRingService: Cleared all SpO2 settings")
+        result(true)
     }
     
     private func setSpOMeasurementParam(call: FlutterMethodCall, result: @escaping FlutterResult) {

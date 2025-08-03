@@ -51,7 +51,16 @@ class _DurationSliderWidgetState extends State<DurationSliderWidget> {
   @override
   void initState() {
     super.initState();
-    _currentValue = widget.initialValue.toDouble();
+    // Clamp the initial value to the valid range (10-180 seconds)
+    final clampedValue = widget.initialValue.clamp(10, 180);
+    _currentValue = clampedValue.toDouble();
+
+    // If the value was clamped, log it for debugging
+    if (widget.initialValue != clampedValue) {
+      print(
+        'DurationSliderWidget: Clamped initial value from ${widget.initialValue} to $clampedValue',
+      );
+    }
   }
 
   @override
@@ -1899,19 +1908,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Future<int?> _getCurrentInterval() async {
     try {
+      int? duration;
       if (Platform.isIOS) {
         final iosProvider = Provider.of<IOSConnectionProvider>(
           context,
           listen: false,
         );
-        return await iosProvider.getHealthMeasurementDuration();
+        duration = await iosProvider.getHealthMeasurementDuration();
       } else {
         final bluetoothProvider = Provider.of<BluetoothProvider>(
           context,
           listen: false,
         );
-        return await bluetoothProvider.getHealthMeasurementDuration();
+        duration = await bluetoothProvider.getHealthMeasurementDuration();
       }
+
+      // Validate and clamp the duration to the expected range (10-180 seconds)
+      if (duration != null) {
+        final clampedDuration = duration.clamp(10, 180);
+        if (duration != clampedDuration) {
+          print(
+            '_getCurrentInterval: Clamped duration from $duration to $clampedDuration',
+          );
+        }
+        return clampedDuration;
+      }
+
+      return 60; // Default fallback
     } catch (e) {
       print('Error getting current interval: $e');
       return 60; // Default fallback

@@ -95,6 +95,10 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
     private var lastConnectedDevice: String? = null
     private var retrieveDataInProgress = false
     private var hasRepliedToSync = false
+    
+    // Sync operation lock to prevent multiple simultaneous syncs
+    private var isSyncOperationInProgress = false
+    private var currentSyncResult: Result? = null
 
     // Health measurement interval properties
     private var currentMeasurementInterval: Long = 600 // Default 10 minutes in seconds
@@ -3588,13 +3592,40 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
 
     private fun syncAllDataFromDevice(result: Result) {
         try {
+            // Check if sync operation is already in progress
+            if (isSyncOperationInProgress) {
+                println("BluetoothPlugin: Sync operation already in progress, ignoring new request")
+                result.error("SYNC_ERROR", "Sync operation already in progress", null)
+                return
+            }
+            
+            // Set sync operation lock
+            isSyncOperationInProgress = true
+            currentSyncResult = result
+            
+            // Reset the reply flag at the start of each sync operation
+            hasRepliedToSync = false
+            
             println("BluetoothPlugin: Starting comprehensive data sync from device...")
             println("BluetoothPlugin: Connected device: $connectedDevice")
             println("BluetoothPlugin: NexRing SDK available: ${NexRingManager.get() != null}")
             
             if (connectedDevice == null) {
                 println("BluetoothPlugin: No device connected for sync")
+                isSyncOperationInProgress = false
+                currentSyncResult = null
                 result.error("SYNC_ERROR", "No device connected", null)
+                return
+            }
+            
+            if (retrieveDataInProgress) {
+                println("BluetoothPlugin: Data retrieval already in progress")
+                isSyncOperationInProgress = false
+                currentSyncResult = null
+                if (!hasRepliedToSync) {
+                    hasRepliedToSync = true
+                    result.error("SYNC_ERROR", "Data retrieval already in progress", null)
+                }
                 return
             }
             
@@ -3702,15 +3733,39 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
     }
     
     private fun retrieveAndSendAllDataToFlutter(result: Result) {
+        // Use the current sync result if available, otherwise use the passed result
+        val syncResult = currentSyncResult ?: result
+        
         // Use atomic boolean to prevent multiple replies across threads
         if (retrieveDataInProgress) {
             println("BluetoothPlugin: Data retrieval already in progress, skipping")
             if (!hasRepliedToSync) {
                 hasRepliedToSync = true
-                result.success(false)
+                syncResult.success(false)
             }
+            // Release sync operation lock
+            isSyncOperationInProgress = false
+            currentSyncResult = null
             return
         }
+        
+        // Add timeout mechanism to prevent hanging
+        val timeoutHandler = Handler(Looper.getMainLooper())
+        val timeoutRunnable = Runnable {
+            if (!hasRepliedToSync) {
+                hasRepliedToSync = true
+                println("BluetoothPlugin: Data retrieval timed out")
+                syncResult.error("SYNC_TIMEOUT", "Data retrieval timed out", null)
+                retrieveDataInProgress = false
+                // Release sync operation lock
+                isSyncOperationInProgress = false
+                currentSyncResult = null
+            }
+        }
+        
+        // Set 30-second timeout
+        timeoutHandler.postDelayed(timeoutRunnable, 30000)
+        
         retrieveDataInProgress = true
         hasRepliedToSync = false // Reset for new operation
         
@@ -3882,9 +3937,13 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                                                     methodChannel.invokeMethod("onComprehensiveDataReceived", payload)
                                                     if (!hasRepliedToSync) {
                                                         hasRepliedToSync = true
-                                                        result.success(true)
+                                                        timeoutHandler.removeCallbacks(timeoutRunnable)
+                                                        syncResult.success(true)
                                                     }
                                                     retrieveDataInProgress = false
+                                                    // Release sync operation lock
+                                                    isSyncOperationInProgress = false
+                                                    currentSyncResult = null
                                                 }
                                             }
                                         }
@@ -3900,9 +3959,13 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             println("BluetoothPlugin: Error retrieving data after sync: ${e.message}")
             if (!hasRepliedToSync) {
                 hasRepliedToSync = true
-                result.error("SYNC_ERROR", "Failed to retrieve data after sync", e.message)
+                timeoutHandler.removeCallbacks(timeoutRunnable)
+                syncResult.error("SYNC_ERROR", "Failed to retrieve data after sync", e.message)
             }
             retrieveDataInProgress = false
+            // Release sync operation lock
+            isSyncOperationInProgress = false
+            currentSyncResult = null
         }
     }
     
@@ -4606,9 +4669,11 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             val interval = sharedPrefs.getInt("interval", 60)
             val autoMeasure = sharedPrefs.getBoolean("autoMeasure", true)
             
+            println("BluetoothPlugin: Loaded SpO2 settings from storage - enabled: $enabled, interval: $interval, autoMeasure: $autoMeasure")
+            
             // Try to get current settings from device if possible
             // Note: The actual SDK method may need to be updated based on the SDK documentation
-            val deviceParams = mapOf(
+            val deviceParams = mapOf<String, Any>(
                 "enabled" to enabled,
                 "interval" to interval,
                 "autoMeasure" to autoMeasure

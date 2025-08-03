@@ -1404,11 +1404,19 @@ class HealthService {
   /// Android-specific get SpO2 measurement parameters
   Future<Map<String, dynamic>?> _getSpOMeasurementParamAndroid() async {
     try {
-      final result = await bluetoothChannel.invokeMethod<Map<String, dynamic>>(
+      final result = await bluetoothChannel.invokeMethod(
         'getSpOMeasurementParam',
       );
       print('HealthService: Android SpO2 measurement parameters: $result');
-      return result;
+      
+      // Handle the type casting issue by converting Map<Object?, Object?> to Map<String, dynamic>
+      if (result != null) {
+        final Map<String, dynamic> convertedResult = Map<String, dynamic>.from(
+          result as Map,
+        );
+        return convertedResult;
+      }
+      return null;
     } catch (e) {
       print(
         'HealthService: Error in Android get SpO2 measurement parameters: $e',
