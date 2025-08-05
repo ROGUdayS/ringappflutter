@@ -901,6 +901,41 @@ class NexRingService {
     }
   }
 
+  /// Get current sport mode data from device memory
+  Future<List<Map<String, dynamic>>?> getCurrentSportModeData() async {
+    try {
+      print(
+        'NexRingService: Getting current sport mode data from device memory',
+      );
+
+      final result = await _channel.invokeMethod('getCurrentSportModeData');
+
+      if (result is List) {
+        final List<Map<String, dynamic>> sportModeData = [];
+        for (final item in result) {
+          if (item is Map) {
+            final Map<String, dynamic> convertedMap = {};
+            item.forEach((key, value) {
+              convertedMap[key.toString()] = value;
+            });
+            sportModeData.add(convertedMap);
+          }
+        }
+
+        print(
+          'NexRingService: Retrieved ${sportModeData.length} sport mode data entries',
+        );
+        return sportModeData;
+      }
+
+      print('NexRingService: No current sport mode data found');
+      return null;
+    } catch (e) {
+      print('NexRingService: Error getting current sport mode data: $e');
+      return null;
+    }
+  }
+
   /// Get health measurement duration from device
   Future<int?> getHealthMeasurementDuration() async {
     try {

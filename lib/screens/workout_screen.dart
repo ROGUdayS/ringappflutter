@@ -4,6 +4,8 @@ import 'dart:async';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../providers/auth_provider.dart';
 import '../providers/bluetooth_provider.dart';
+import '../providers/ios_connection_provider.dart';
+import 'dart:io';
 import '../services/nexring_service.dart';
 import '../services/workout_service.dart';
 import '../models/health_data.dart';
@@ -51,30 +53,70 @@ class _WorkoutScreenState extends State<WorkoutScreen>
       'icon': Icons.directions_run,
       'color': Colors.red,
       'calculation': 'steps', // Uses step-based calculation
+      'intensity': true, // Supports intensity levels
     },
     'walking': {
       'name': 'Walking',
       'icon': Icons.directions_walk,
       'color': Colors.green,
       'calculation': 'steps', // Uses step-based calculation
+      'intensity': true, // Supports intensity levels
     },
     'cycling': {
       'name': 'Cycling',
       'icon': Icons.directions_bike,
       'color': Colors.blue,
       'calculation': 'duration', // Uses duration-based calculation
+      'intensity': true, // Supports intensity levels
+    },
+    'mountain_biking': {
+      'name': 'Mountain Biking',
+      'icon': Icons.terrain,
+      'color': Colors.brown,
+      'calculation': 'duration', // Uses duration-based calculation
+      'intensity': true, // Supports intensity levels
     },
     'swimming': {
       'name': 'Swimming',
       'icon': Icons.pool,
       'color': Colors.cyan,
       'calculation': 'duration', // Uses duration-based calculation
+      'intensity': true, // Supports intensity levels
     },
     'yoga': {
       'name': 'Yoga',
       'icon': Icons.self_improvement,
       'color': Colors.purple,
       'calculation': 'duration', // Uses duration-based calculation
+      'intensity': false, // No intensity for yoga
+    },
+    'hatha_yoga': {
+      'name': 'Hatha Yoga',
+      'icon': Icons.self_improvement,
+      'color': Colors.purple,
+      'calculation': 'duration', // Uses duration-based calculation
+      'intensity': false, // No intensity for yoga
+    },
+    'vinyasa_yoga': {
+      'name': 'Vinyasa Yoga',
+      'icon': Icons.self_improvement,
+      'color': Colors.deepPurple,
+      'calculation': 'duration', // Uses duration-based calculation
+      'intensity': false, // No intensity for yoga
+    },
+    'power_yoga': {
+      'name': 'Power Yoga',
+      'icon': Icons.fitness_center,
+      'color': Colors.orange,
+      'calculation': 'duration', // Uses duration-based calculation
+      'intensity': false, // No intensity for yoga
+    },
+    'hot_yoga': {
+      'name': 'Hot Yoga',
+      'icon': Icons.local_fire_department,
+      'color': Colors.red,
+      'calculation': 'duration', // Uses duration-based calculation
+      'intensity': false, // No intensity for yoga
     },
   };
 
@@ -90,20 +132,31 @@ class _WorkoutScreenState extends State<WorkoutScreen>
     _loadUserProfile();
     _loadWorkoutState();
     _checkWorkoutStatus();
+    _checkForActiveWorkout(); // Check for active workout on app start
 
     // Check and reset any stuck workout state
     _checkAndResetStuckWorkout();
 
     // Listen for device connection to trigger pending workout sync
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final bluetoothProvider = Provider.of<BluetoothProvider>(
-        context,
-        listen: false,
-      );
-      bluetoothProvider.addListener(_onBluetoothStateChanged);
+      if (Platform.isIOS) {
+        final iosProvider = Provider.of<IOSConnectionProvider>(
+          context,
+          listen: false,
+        );
+        iosProvider.addListener(_onConnectionStateChanged);
+      } else {
+        final bluetoothProvider = Provider.of<BluetoothProvider>(
+          context,
+          listen: false,
+        );
+        bluetoothProvider.addListener(_onBluetoothStateChanged);
+      }
 
       // Listen for workout data events from the device
       _nexRingService.deviceEventStream.listen(_onWorkoutDataReceived);
+
+      // Removed periodic timer to avoid conflicts with connection state listeners
     });
   }
 
@@ -113,11 +166,19 @@ class _WorkoutScreenState extends State<WorkoutScreen>
     _workoutTimer?.cancel();
 
     // Remove listener
-    final bluetoothProvider = Provider.of<BluetoothProvider>(
-      context,
-      listen: false,
-    );
-    bluetoothProvider.removeListener(_onBluetoothStateChanged);
+    if (Platform.isIOS) {
+      final iosProvider = Provider.of<IOSConnectionProvider>(
+        context,
+        listen: false,
+      );
+      iosProvider.removeListener(_onConnectionStateChanged);
+    } else {
+      final bluetoothProvider = Provider.of<BluetoothProvider>(
+        context,
+        listen: false,
+      );
+      bluetoothProvider.removeListener(_onBluetoothStateChanged);
+    }
 
     super.dispose();
   }
@@ -127,10 +188,58 @@ class _WorkoutScreenState extends State<WorkoutScreen>
       context,
       listen: false,
     );
-    if (bluetoothProvider.isConnected && _currentDeviceId != null) {
-      // Device just connected, trigger pending workout sync
+    print(
+      'WorkoutScreen: Bluetooth connection state changed - isConnected: ${bluetoothProvider.isConnected}, deviceId: ${bluetoothProvider.connectedDeviceId}',
+    );
+
+    if (bluetoothProvider.isConnected) {
+      _currentDeviceId = bluetoothProvider.connectedDeviceId;
+      setState(() {
+        _workoutStatus = 'Ready to start workout';
+      });
       print('WorkoutScreen: Device connected, triggering pending workout sync');
       _syncPendingWorkouts();
+    } else {
+      setState(() {
+        _workoutStatus = 'No device connected';
+      });
+    }
+  }
+
+  void _onConnectionStateChanged() {
+    if (Platform.isIOS) {
+      final iosProvider = Provider.of<IOSConnectionProvider>(
+        context,
+        listen: false,
+      );
+      print(
+        'WorkoutScreen: iOS connection state changed - isConnected: ${iosProvider.isConnected}, deviceId: ${iosProvider.connectedDeviceId}',
+      );
+
+      if (iosProvider.isConnected) {
+        _currentDeviceId = iosProvider.connectedDeviceId;
+        print('WorkoutScreen: Setting status to "Ready to start workout"');
+        // Direct setState call for immediate update
+        if (mounted) {
+          setState(() {
+            _workoutStatus = 'Ready to start workout';
+          });
+          print('WorkoutScreen: Status updated to "Ready to start workout"');
+        }
+        print(
+          'WorkoutScreen: iOS device connected, triggering pending workout sync',
+        );
+        _syncPendingWorkouts();
+      } else {
+        print('WorkoutScreen: Setting status to "No device connected"');
+        // Direct setState call for immediate update
+        if (mounted) {
+          setState(() {
+            _workoutStatus = 'No device connected';
+          });
+          print('WorkoutScreen: Status updated to "No device connected"');
+        }
+      }
     }
   }
 
@@ -166,7 +275,7 @@ class _WorkoutScreenState extends State<WorkoutScreen>
     return stepLength * steps;
   }
 
-  /// Calculate calories based on activity type and user profile
+  /// Calculate calories based on activity type and user profile using SDK formulas
   double _calculateCalories(
     int steps,
     int durationMinutes,
@@ -178,28 +287,18 @@ class _WorkoutScreenState extends State<WorkoutScreen>
 
     final weightKg = _userProfile!.weight!;
     final durationHours = durationMinutes / 60.0;
+    final heightCm =
+        _userProfile?.height ?? 170.0; // Default height if not available
 
-    // Use SDK calorie calculation formulas
-    switch (activityType.toLowerCase()) {
-      case 'running':
-        // Running: Calories = Weight (kg) × Duration (hours) × 8.0 × Intensity Multiplier
-        return weightKg * durationHours * 8.0 * _getIntensityMultiplier();
-      case 'walking':
-        // Walking: Calories = Weight (kg) × Duration (hours) × 3.5 × Intensity Multiplier
-        return weightKg * durationHours * 3.5 * _getIntensityMultiplier();
-      case 'cycling':
-        // Cycling: Calories = Weight (kg) × Duration (hours) × 6.0 × Intensity Multiplier
-        return weightKg * durationHours * 6.0 * _getIntensityMultiplier();
-      case 'swimming':
-        // Swimming: Calories = Weight (kg) × Duration (hours) × 7.0 × Intensity Multiplier
-        return weightKg * durationHours * 7.0 * _getIntensityMultiplier();
-      case 'yoga':
-        // Yoga: Calories = Weight (kg) × Duration (hours) × 2.5 × Intensity Multiplier
-        return weightKg * durationHours * 2.5 * _getIntensityMultiplier();
-      default:
-        // Default to walking calculation
-        return weightKg * durationHours * 3.5 * _getIntensityMultiplier();
-    }
+    // Use the workout service for accurate calorie calculations
+    return _workoutService.calculateCaloriesByWorkoutType(
+      workoutType: activityType,
+      weightKg: weightKg,
+      durationHours: durationHours,
+      steps: steps,
+      heightCm: heightCm,
+      intensity: _intensity,
+    );
   }
 
   /// Get intensity multiplier based on intensity level
@@ -251,11 +350,20 @@ class _WorkoutScreenState extends State<WorkoutScreen>
           : 0;
 
       // Get device ID from current connection
-      final bluetoothProvider = Provider.of<BluetoothProvider>(
-        context,
-        listen: false,
-      );
-      final deviceId = bluetoothProvider.connectedDeviceId ?? 'unknown';
+      String deviceId;
+      if (Platform.isIOS) {
+        final iosProvider = Provider.of<IOSConnectionProvider>(
+          context,
+          listen: false,
+        );
+        deviceId = iosProvider.connectedDeviceId ?? 'unknown';
+      } else {
+        final bluetoothProvider = Provider.of<BluetoothProvider>(
+          context,
+          listen: false,
+        );
+        deviceId = bluetoothProvider.connectedDeviceId ?? 'unknown';
+      }
 
       // Calculate distance and calories
       final distance = _calculateDistance(totalSteps);
@@ -445,6 +553,67 @@ class _WorkoutScreenState extends State<WorkoutScreen>
     }
   }
 
+  /// Check for and restore active workout on app start
+  Future<void> _checkForActiveWorkout() async {
+    try {
+      final authProvider = context.read<AuthProvider>();
+      final user = authProvider.user;
+
+      if (user == null) {
+        print('WorkoutScreen: No user found, skipping active workout check');
+        return;
+      }
+
+      print('WorkoutScreen: Checking for active workout for user ${user.uid}');
+      final activeWorkout = await _workoutService.checkAndRestoreActiveWorkout(
+        user.uid,
+      );
+
+      if (activeWorkout != null) {
+        print(
+          'WorkoutScreen: Found active workout - ${activeWorkout['workoutType']}',
+        );
+
+        // Calculate elapsed time since workout start
+        final startTime = DateTime.fromMillisecondsSinceEpoch(
+          activeWorkout['startTime'],
+        );
+        final now = DateTime.now();
+        final elapsed = now.difference(startTime).inSeconds;
+
+        // Check if workout is still within duration
+        final durationSeconds = activeWorkout['durationMinutes'] * 60;
+
+        if (elapsed < durationSeconds) {
+          print(
+            'WorkoutScreen: Restoring active workout - elapsed: ${elapsed}s, duration: ${durationSeconds}s',
+          );
+
+          setState(() {
+            _isWorkoutActive = true;
+            _elapsedSeconds = elapsed;
+            _duration = activeWorkout['durationMinutes'];
+            _selectedActivity = activeWorkout['workoutType'];
+            _intensity = activeWorkout['intensity'];
+            _interval = activeWorkout['intervalSeconds'];
+            _workoutStartTime = startTime;
+            _workoutStatus = 'Workout mode active (restored)';
+          });
+
+          _startWorkoutTimer();
+          _showSuccessSnackBar('Active workout restored!');
+        } else {
+          print('WorkoutScreen: Active workout has expired, clearing state');
+          await _workoutService.clearActiveWorkout(user.uid);
+        }
+      } else {
+        print('WorkoutScreen: No active workout found');
+      }
+    } catch (e) {
+      print('WorkoutScreen: Error checking for active workout: $e');
+    }
+  }
+
   void _startWorkoutTimer() {
     _workoutTimer?.cancel();
     _workoutTimer = Timer.periodic(const Duration(seconds: 1), (timer) async {
@@ -467,22 +636,51 @@ class _WorkoutScreenState extends State<WorkoutScreen>
   }
 
   Future<void> _checkWorkoutStatus() async {
-    final bluetoothProvider = Provider.of<BluetoothProvider>(
-      context,
-      listen: false,
-    );
+    if (Platform.isIOS) {
+      final iosProvider = Provider.of<IOSConnectionProvider>(
+        context,
+        listen: false,
+      );
 
-    if (!bluetoothProvider.isConnected) {
+      print(
+        'WorkoutScreen: _checkWorkoutStatus - isConnected: ${iosProvider.isConnected}, deviceId: ${iosProvider.connectedDeviceId}',
+      );
+
+      if (!iosProvider.isConnected) {
+        print(
+          'WorkoutScreen: _checkWorkoutStatus - Setting status to "No device connected"',
+        );
+        setState(() {
+          _workoutStatus = 'No device connected';
+        });
+        return;
+      }
+
+      _currentDeviceId = iosProvider.connectedDeviceId;
+      print(
+        'WorkoutScreen: _checkWorkoutStatus - Setting status to "Ready to start workout"',
+      );
       setState(() {
-        _workoutStatus = 'No device connected';
+        _workoutStatus = 'Ready to start workout';
       });
-      return;
-    }
+    } else {
+      final bluetoothProvider = Provider.of<BluetoothProvider>(
+        context,
+        listen: false,
+      );
 
-    _currentDeviceId = bluetoothProvider.connectedDeviceId;
-    setState(() {
-      _workoutStatus = 'Ready to start workout';
-    });
+      if (!bluetoothProvider.isConnected) {
+        setState(() {
+          _workoutStatus = 'No device connected';
+        });
+        return;
+      }
+
+      _currentDeviceId = bluetoothProvider.connectedDeviceId;
+      setState(() {
+        _workoutStatus = 'Ready to start workout';
+      });
+    }
   }
 
   Future<void> _forceEndWorkout() async {
@@ -564,15 +762,18 @@ class _WorkoutScreenState extends State<WorkoutScreen>
       });
 
       print(
-        'WorkoutScreen: Calling startWorkoutMode with interval=$_interval, duration=$_duration',
+        'WorkoutScreen: Calling startWorkoutMode with interval=$_interval, duration=$_duration, activity=$_selectedActivity',
       );
+
+      // Determine if this is a running/walking workout for the SDK
+      final isRunning =
+          _selectedActivity == 'running' || _selectedActivity == 'walking';
+
       final success = await _nexRingService
           .startWorkoutMode(
             interval: _interval,
             duration: _duration,
-            isRunning:
-                _selectedActivity == 'running' ||
-                _selectedActivity == 'walking',
+            isRunning: isRunning,
           )
           .timeout(
             const Duration(seconds: 15),
@@ -598,6 +799,20 @@ class _WorkoutScreenState extends State<WorkoutScreen>
 
         _startWorkoutTimer();
         await _saveWorkoutState();
+
+        // Save active workout state for app restart recovery
+        if (_currentDeviceId != null) {
+          final authProvider = context.read<AuthProvider>();
+          await _workoutService.saveActiveWorkout(
+            userId: authProvider.user!.uid,
+            deviceId: _currentDeviceId!,
+            workoutType: _selectedActivity,
+            startTime: _workoutStartTime!,
+            durationMinutes: _duration,
+            intervalSeconds: _interval,
+            intensity: _intensity,
+          );
+        }
 
         print('WorkoutScreen: Workout started successfully');
         _showSuccessSnackBar('Workout mode started successfully');
@@ -963,6 +1178,12 @@ class _WorkoutScreenState extends State<WorkoutScreen>
 
       // Clear workout state from storage
       await _clearWorkoutState();
+
+      // Clear active workout state
+      final authProvider = context.read<AuthProvider>();
+      if (authProvider.user != null) {
+        await _workoutService.clearActiveWorkout(authProvider.user!.uid);
+      }
     } catch (e) {
       print('WorkoutScreen: Error ending workout: $e');
       setState(() {
@@ -1280,31 +1501,58 @@ class _WorkoutScreenState extends State<WorkoutScreen>
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // Device Status
-          Consumer<BluetoothProvider>(
-            builder: (context, bluetoothProvider, child) {
-              if (!bluetoothProvider.isConnected) {
-                return Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: Colors.red.withOpacity(0.2),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.red, width: 1),
-                  ),
-                  child: const Row(
-                    children: [
-                      Icon(Icons.error, color: Colors.red),
-                      SizedBox(width: 8),
-                      Text(
-                        'No device connected',
-                        style: TextStyle(color: Colors.red),
-                      ),
-                    ],
-                  ),
-                );
-              }
-              return const SizedBox.shrink();
-            },
-          ),
+          if (Platform.isIOS)
+            Consumer<IOSConnectionProvider>(
+              builder: (context, iosProvider, child) {
+                if (!iosProvider.isConnected) {
+                  return Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: Colors.red.withOpacity(0.2),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: Colors.red, width: 1),
+                    ),
+                    child: const Row(
+                      children: [
+                        Icon(Icons.error, color: Colors.red),
+                        SizedBox(width: 8),
+                        Text(
+                          'No device connected',
+                          style: TextStyle(color: Colors.red),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+                return const SizedBox.shrink();
+              },
+            )
+          else
+            Consumer<BluetoothProvider>(
+              builder: (context, bluetoothProvider, child) {
+                if (!bluetoothProvider.isConnected) {
+                  return Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: Colors.red.withOpacity(0.2),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: Colors.red, width: 1),
+                    ),
+                    child: const Row(
+                      children: [
+                        Icon(Icons.error, color: Colors.red),
+                        SizedBox(width: 8),
+                        Text(
+                          'No device connected',
+                          style: TextStyle(color: Colors.red),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+                return const SizedBox.shrink();
+              },
+            ),
 
           const SizedBox(height: 20),
 
@@ -1313,6 +1561,10 @@ class _WorkoutScreenState extends State<WorkoutScreen>
             children: [
               // Activity Type Dropdown
               Expanded(
+                flex:
+                    _supportedWorkouts[_selectedActivity]?['intensity'] == true
+                    ? 1
+                    : 2,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -1369,24 +1621,27 @@ class _WorkoutScreenState extends State<WorkoutScreen>
                 ),
               ),
               const SizedBox(width: 16),
-              // Intensity Selection
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Intensity',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
+              // Intensity Selection (only show for workouts that support intensity)
+              if (_supportedWorkouts[_selectedActivity]?['intensity'] ==
+                  true) ...[
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Intensity',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 8),
-                    _buildCompactIntensitySelector(),
-                  ],
+                      const SizedBox(height: 8),
+                      _buildCompactIntensitySelector(),
+                    ],
+                  ),
                 ),
-              ),
+              ],
             ],
           ),
 
@@ -1777,8 +2032,32 @@ class _WorkoutScreenState extends State<WorkoutScreen>
                 ],
                 if (workout.averageHeartRate > 0) ...[
                   const SizedBox(height: 2),
+                  Row(
+                    children: [
+                      Text(
+                        'HR: ${workout.averageHeartRate.toStringAsFixed(0)} bpm',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Colors.grey,
+                        ),
+                      ),
+                      if (workout.maxHeartRate > workout.averageHeartRate) ...[
+                        const SizedBox(width: 8),
+                        Text(
+                          'Max: ${workout.maxHeartRate.toStringAsFixed(0)}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Colors.red,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+                if (workout.intensity != null) ...[
+                  const SizedBox(height: 2),
                   Text(
-                    'Avg HR: ${workout.averageHeartRate.toStringAsFixed(0)} bpm',
+                    'Intensity: ${_getIntensityName(workout.intensity!)}',
                     style: const TextStyle(fontSize: 12, color: Colors.grey),
                   ),
                 ],
@@ -1810,6 +2089,19 @@ class _WorkoutScreenState extends State<WorkoutScreen>
         ],
       ),
     );
+  }
+
+  String _getIntensityName(int intensity) {
+    switch (intensity) {
+      case 0:
+        return 'Easy';
+      case 1:
+        return 'Moderate';
+      case 2:
+        return 'Hard';
+      default:
+        return 'Unknown';
+    }
   }
 
   Future<void> _checkAndResetStuckWorkout() async {

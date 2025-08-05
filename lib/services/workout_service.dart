@@ -118,9 +118,9 @@ class WorkoutService {
           userProfile.height!,
         );
 
-        // Calculate calories using SDK formula
+        // Calculate calories using SDK formula based on workout type
         final durationHours = durationMinutes / 60.0;
-        calories = WorkoutHistory.calculateCalories(
+        calories = calculateCaloriesByWorkoutType(
           workoutType: workoutType,
           weightKg: userProfile.weight!,
           durationHours: durationHours,
@@ -162,6 +162,106 @@ class WorkoutService {
       print('WorkoutService: Error processing workout data: $e');
       return null;
     }
+  }
+
+  /// Calculate calories based on workout type using SDK documentation formulas
+  double calculateCaloriesByWorkoutType({
+    required String workoutType,
+    required double weightKg,
+    required double durationHours,
+    required int steps,
+    required double heightCm,
+    required int intensity,
+  }) {
+    // Step-based workouts (Running, Walking)
+    if (workoutType == 'running' || workoutType == 'walking') {
+      return _calculateCaloriesBySteps(weightKg, steps, heightCm, intensity);
+    }
+
+    // Duration-based workouts (Cycling, Swimming, Mountain Biking)
+    if (workoutType == 'cycling' ||
+        workoutType == 'swimming' ||
+        workoutType == 'mountain_biking') {
+      return _calculateCaloriesByDuration(
+        workoutType,
+        weightKg,
+        durationHours,
+        intensity,
+      );
+    }
+
+    // Yoga workouts (no intensity parameter)
+    if (workoutType == 'yoga') {
+      return _calculateCaloriesForYoga(workoutType, weightKg, durationHours);
+    }
+
+    // Default to step-based calculation
+    return _calculateCaloriesBySteps(weightKg, steps, heightCm, intensity);
+  }
+
+  /// Calculate calories for step-based workouts (Running, Walking)
+  double _calculateCaloriesBySteps(
+    double weightKg,
+    int steps,
+    double heightCm,
+    int intensity,
+  ) {
+    // Step length calculation: 0.45 × Height (cm) ÷ 100
+    final stepLength = 0.45 * heightCm / 100;
+
+    // Distance calculation: StepLength × Steps
+    final distance = stepLength * steps;
+
+    // Weight coefficients based on intensity
+    final weightCoefficients = [0.05, 0.08, 0.1]; // Easy, Moderate, Hard
+    final weightCoefficient = weightCoefficients[intensity.clamp(0, 2)];
+
+    // Calories calculation: Distance × WeightCoefficient
+    return distance * weightCoefficient;
+  }
+
+  /// Calculate calories for duration-based workouts (Cycling, Swimming, Mountain Biking)
+  double _calculateCaloriesByDuration(
+    String workoutType,
+    double weightKg,
+    double durationHours,
+    int intensity,
+  ) {
+    // Met coefficients for different workouts and intensities
+    final Map<String, List<double>> metCoefficients = {
+      'cycling': [4.34, 6.02, 8.54],
+      'mountain_biking': [6.02, 7.02, 12.57],
+      'swimming': [3.83, 6.85, 8.54],
+    };
+
+    final coefficients = metCoefficients[workoutType] ?? [6.0, 7.0, 8.0];
+    final metCoefficient = coefficients[intensity.clamp(0, 2)];
+
+    // Calories calculation: Weight × MetCoefficient × Duration
+    return weightKg * metCoefficient * durationHours;
+  }
+
+  /// Calculate calories for yoga workouts (no intensity parameter)
+  double _calculateCaloriesForYoga(
+    String yogaType,
+    double weightKg,
+    double durationHours,
+  ) {
+    // Met coefficients for different yoga types
+    final Map<String, double> yogaMetCoefficients = {
+      'hatha_yoga': 2.5,
+      'iyengar_yoga': 2.3,
+      'vinyasa_yoga': 5.0,
+      'power_yoga': 4.0,
+      'hot_yoga': 6.0,
+      'ashtanga_yoga': 4.8,
+      'yoga': 2.5, // Default yoga type
+    };
+
+    final metCoefficient = yogaMetCoefficients[yogaType] ?? 2.5;
+
+    // Calories calculation: Weight × MetCoefficient × Duration
+    return weightKg * metCoefficient * durationHours;
   }
 
   /// Create a workout history entry with metadata (for workouts without device data)
@@ -611,6 +711,105 @@ class WorkoutService {
       print('WorkoutService: Cleared workout history for user $userId');
     } catch (e) {
       print('WorkoutService: Error clearing workout history: $e');
+    }
+  }
+
+  /// Save active workout state
+  Future<void> saveActiveWorkout({
+    required String userId,
+    required String deviceId,
+    required String workoutType,
+    required DateTime startTime,
+    required int durationMinutes,
+    required int intervalSeconds,
+    required int intensity,
+  }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final userSpecificKey = 'active_workout_$userId';
+
+      final activeWorkout = {
+        'userId': userId,
+        'deviceId': deviceId,
+        'workoutType': workoutType,
+        'startTime': startTime.millisecondsSinceEpoch,
+        'durationMinutes': durationMinutes,
+        'intervalSeconds': intervalSeconds,
+        'intensity': intensity,
+        'isActive': true,
+      };
+
+      await prefs.setString(userSpecificKey, jsonEncode(activeWorkout));
+      print('WorkoutService: Saved active workout for user $userId');
+    } catch (e) {
+      print('WorkoutService: Error saving active workout: $e');
+    }
+  }
+
+  /// Get active workout state
+  Future<Map<String, dynamic>?> getActiveWorkout(String userId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final userSpecificKey = 'active_workout_$userId';
+      final data = prefs.getString(userSpecificKey);
+
+      if (data == null) {
+        return null;
+      }
+
+      final workout = jsonDecode(data) as Map<String, dynamic>;
+
+      // Check if workout is still valid (not too old - max 24 hours)
+      final startTime = DateTime.fromMillisecondsSinceEpoch(
+        workout['startTime'],
+      );
+      final now = DateTime.now();
+      final difference = now.difference(startTime);
+
+      if (difference.inHours > 24) {
+        // Workout is too old, clear it
+        await clearActiveWorkout(userId);
+        return null;
+      }
+
+      print('WorkoutService: Retrieved active workout for user $userId');
+      return workout;
+    } catch (e) {
+      print('WorkoutService: Error getting active workout: $e');
+      return null;
+    }
+  }
+
+  /// Clear active workout state
+  Future<void> clearActiveWorkout(String userId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final userSpecificKey = 'active_workout_$userId';
+      await prefs.remove(userSpecificKey);
+      print('WorkoutService: Cleared active workout for user $userId');
+    } catch (e) {
+      print('WorkoutService: Error clearing active workout: $e');
+    }
+  }
+
+  /// Check if there's an active workout and restore it
+  Future<Map<String, dynamic>?> checkAndRestoreActiveWorkout(
+    String userId,
+  ) async {
+    try {
+      final activeWorkout = await getActiveWorkout(userId);
+
+      if (activeWorkout != null) {
+        print(
+          'WorkoutService: Found active workout for user $userId - ${activeWorkout['workoutType']}',
+        );
+        return activeWorkout;
+      }
+
+      return null;
+    } catch (e) {
+      print('WorkoutService: Error checking active workout: $e');
+      return null;
     }
   }
 }

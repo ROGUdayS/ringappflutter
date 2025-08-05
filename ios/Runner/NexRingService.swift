@@ -276,6 +276,16 @@ import ObjectiveC
             getHeartRateHistory(call: call, result: result)
         case "getTemperatureHistory":
             getTemperatureHistory(call: call, result: result)
+        case "startWorkoutMode":
+            startWorkoutMode(call: call, result: result)
+        case "endWorkoutMode":
+            endWorkoutMode(result: result)
+        case "forceEndWorkoutMode":
+            forceEndWorkoutMode(result: result)
+        case "getWorkoutData":
+            getWorkoutData(call: call, result: result)
+        case "syncWorkoutData":
+            syncWorkoutData(result: result)
         default:
             result(FlutterMethodNotImplemented)
         }
@@ -2394,6 +2404,156 @@ extension NexRingService {
         } catch {
             print("NexRingService: Error getting temperature history: \(error)")
             result(FlutterError(code: "TEMPERATURE_HISTORY_ERROR", message: "Failed to get temperature history", details: error.localizedDescription))
+        }
+    }
+    
+    // MARK: - Workout Mode Methods
+    
+    private func startWorkoutMode(call: FlutterMethodCall, result: @escaping FlutterResult) {
+        do {
+            print("NexRingService: Starting workout mode...")
+            
+            guard let currentDevice = currentDevice else {
+                print("NexRingService: No device connected for workout mode")
+                result(FlutterError(code: "WORKOUT_ERROR", message: "No device connected", details: nil))
+                return
+            }
+            
+            let args = call.arguments as? [String: Any]
+            let interval = args?["interval"] as? Int ?? 30
+            let duration = args?["duration"] as? Int ?? 5
+            let isRunning = args?["isRunning"] as? Bool ?? true
+            
+            print("NexRingService: Workout mode parameters - interval: \(interval)s, duration: \(duration)min, isRunning: \(isRunning)")
+            
+            // Validate parameters according to SDK documentation
+            if interval < 10 || interval > 180 {
+                print("NexRingService: Invalid interval: must be between 10-180 seconds")
+                result(FlutterError(code: "WORKOUT_ERROR", message: "Invalid interval: must be between 10-180 seconds", details: nil))
+                return
+            }
+            
+            if duration < 5 || duration > 180 {
+                print("NexRingService: Invalid duration: must be between 5-180 minutes")
+                result(FlutterError(code: "WORKOUT_ERROR", message: "Invalid duration: must be between 5-180 minutes", details: nil))
+                return
+            }
+            
+            // Determine workout type based on isRunning parameter
+            let workoutType: WORKOUT_TYPE = isRunning ? WORKOUT_TYPE(rawValue: 1)! : WORKOUT_TYPE(rawValue: 0)!
+            
+            // Start workout mode using iOS SDK
+            ringSDK.functionStartSportMode(UInt16(duration), valueInterval: UInt16(interval), work: workoutType)
+            
+            print("NexRingService: Workout mode started successfully")
+            print("NexRingService: Workout mode active - device will now record data at \(interval)s intervals for \(duration) minutes")
+            print("NexRingService: Workout type: \(isRunning ? "Running" : "Walking")")
+            
+            result(true)
+            
+        } catch {
+            print("NexRingService: Error starting workout mode: \(error)")
+            result(FlutterError(code: "WORKOUT_ERROR", message: "Failed to start workout mode", details: error.localizedDescription))
+        }
+    }
+    
+    private func endWorkoutMode(result: @escaping FlutterResult) {
+        do {
+            print("NexRingService: Ending workout mode...")
+            
+            guard let currentDevice = currentDevice else {
+                print("NexRingService: No device connected for ending workout mode")
+                result(FlutterError(code: "WORKOUT_ERROR", message: "No device connected", details: nil))
+                return
+            }
+            
+            // End workout mode using iOS SDK
+            ringSDK.functionShutdownSportMode()
+            
+            print("NexRingService: Workout mode ended successfully")
+            result(true)
+            
+        } catch {
+            print("NexRingService: Error ending workout mode: \(error)")
+            result(FlutterError(code: "WORKOUT_ERROR", message: "Failed to end workout mode", details: error.localizedDescription))
+        }
+    }
+    
+    private func forceEndWorkoutMode(result: @escaping FlutterResult) {
+        do {
+            print("NexRingService: Force ending workout mode...")
+            
+            guard let currentDevice = currentDevice else {
+                print("NexRingService: No device connected for force ending workout mode")
+                result(FlutterError(code: "WORKOUT_ERROR", message: "No device connected", details: nil))
+                return
+            }
+            
+            // Force end workout mode using iOS SDK (same as normal end)
+            ringSDK.functionShutdownSportMode()
+            
+            print("NexRingService: Workout mode force ended successfully")
+            result(true)
+            
+        } catch {
+            print("NexRingService: Error force ending workout mode: \(error)")
+            result(FlutterError(code: "WORKOUT_ERROR", message: "Failed to force end workout mode", details: error.localizedDescription))
+        }
+    }
+    
+    private func getWorkoutData(call: FlutterMethodCall, result: @escaping FlutterResult) {
+        do {
+            print("NexRingService: Getting workout data...")
+            
+            guard let currentDevice = currentDevice else {
+                print("NexRingService: No device connected for getting workout data")
+                result(FlutterError(code: "WORKOUT_ERROR", message: "No device connected", details: nil))
+                return
+            }
+            
+            let args = call.arguments as? [String: Any]
+            let btMac = args?["btMac"] as? String ?? ""
+            let startTs = args?["startTs"] as? Int64 ?? 0
+            let endTs = args?["endTs"] as? Int64 ?? 0
+            
+            print("NexRingService: Getting workout data from \(startTs) to \(endTs)")
+            
+            // Convert timestamps to Date objects
+            let startDate = Date(timeIntervalSince1970: TimeInterval(startTs / 1000))
+            let endDate = Date(timeIntervalSince1970: TimeInterval(endTs / 1000))
+            
+            // Query workout data using iOS SDK
+            DBHistoryDataSr03.queryForSport(by: btMac, begin: startDate, end: endDate, orderBeTimeDesc: false) { results in
+                let workoutArray = results as? [[String: Any]] ?? []
+                print("NexRingService: Retrieved \(workoutArray.count) workout data entries")
+                result(workoutArray)
+            }
+            
+        } catch {
+            print("NexRingService: Error getting workout data: \(error)")
+            result(FlutterError(code: "WORKOUT_ERROR", message: "Failed to get workout data", details: error.localizedDescription))
+        }
+    }
+    
+    private func syncWorkoutData(result: @escaping FlutterResult) {
+        do {
+            print("NexRingService: Syncing workout data from device...")
+            
+            guard let currentDevice = currentDevice else {
+                print("NexRingService: No device connected for syncing workout data")
+                result(FlutterError(code: "WORKOUT_ERROR", message: "No device connected", details: nil))
+                return
+            }
+            
+            // Sync data from device using iOS SDK
+            ringSDK.functionGetHistoryData()
+            
+            print("NexRingService: Workout data sync initiated successfully")
+            result(true)
+            
+        } catch {
+            print("NexRingService: Error syncing workout data: \(error)")
+            result(FlutterError(code: "WORKOUT_ERROR", message: "Failed to sync workout data", details: error.localizedDescription))
         }
     }
 } 
