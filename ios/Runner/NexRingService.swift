@@ -2181,9 +2181,13 @@ extension NexRingService {
                 return
             }
             
-            // Try to get current settings from device first using functionGetDeviceMeasureDuration
-            // Note: This function gets the measurement duration, we'll use it as a fallback
-            // The actual SpO2 settings might need to be retrieved differently
+            // For iOS, we need to use the functionSettingOxygenMeasure method to get current settings
+            // Since this method handles both getting and setting, we'll call it with current parameters
+            // to retrieve the current state from the device
+            
+            // First, try to get the current settings by calling the SDK method
+            // Note: The iOS SDK doesn't have a direct "get" method for SpO2 parameters
+            // We'll use the stored values and also try to verify with the device
             
             // Use current class properties (loaded from UserDefaults during initialization)
             let enabled = currentSpO2Enabled

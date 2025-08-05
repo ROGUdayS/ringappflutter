@@ -41,11 +41,24 @@ class DurationSliderWidget extends StatefulWidget {
     required this.onValueChanged,
   });
 
+  // Add a static method to get current value from the widget
+  static int? getCurrentValue(BuildContext context) {
+    print('DurationSliderWidget: getCurrentValue called');
+    final result = _DurationSliderWidgetState._currentStaticValue.round();
+    print(
+      'DurationSliderWidget: Returning value from static variable: $result',
+    );
+    return result;
+  }
+
   @override
   State<DurationSliderWidget> createState() => _DurationSliderWidgetState();
 }
 
 class _DurationSliderWidgetState extends State<DurationSliderWidget> {
+  // Static variable to store current value for easy access
+  static double _currentStaticValue = 60.0;
+
   late double _currentValue;
 
   @override
@@ -54,6 +67,9 @@ class _DurationSliderWidgetState extends State<DurationSliderWidget> {
     // Clamp the initial value to the valid range (10-180 seconds)
     final clampedValue = widget.initialValue.clamp(10, 180);
     _currentValue = clampedValue.toDouble();
+
+    // Update static variable
+    _currentStaticValue = clampedValue.toDouble();
 
     // If the value was clamped, log it for debugging
     if (widget.initialValue != clampedValue) {
@@ -164,8 +180,10 @@ class _DurationSliderWidgetState extends State<DurationSliderWidget> {
               onChanged: (value) {
                 setState(() {
                   _currentValue = value;
+                  _currentStaticValue = value; // Update static variable
                 });
-                widget.onValueChanged(value.round());
+                // Don't call onValueChanged here - only update local state
+                // The actual save will happen when user clicks "Save Changes"
               },
             ),
           ),
@@ -212,11 +230,32 @@ class SpO2MeasurementWidget extends StatefulWidget {
 
   const SpO2MeasurementWidget({super.key, required this.onValueChanged});
 
+  // Add a static method to get current values from the widget
+  static (bool enabled, int interval)? getCurrentValues(BuildContext context) {
+    print('SpO2MeasurementWidget: getCurrentValues called');
+
+    // Use static variables to get current values
+    // If enabled is false, return 0 for interval
+    final enabled = _SpO2MeasurementWidgetState._currentEnabled;
+    final interval = enabled
+        ? _SpO2MeasurementWidgetState._currentIntervalMinutes.round()
+        : 0;
+    final result = (enabled, interval);
+    print(
+      'SpO2MeasurementWidget: Returning values from static variables: $result',
+    );
+    return result;
+  }
+
   @override
   State<SpO2MeasurementWidget> createState() => _SpO2MeasurementWidgetState();
 }
 
 class _SpO2MeasurementWidgetState extends State<SpO2MeasurementWidget> {
+  // Static variables to store current values for easy access
+  static bool _currentEnabled = false;
+  static double _currentIntervalMinutes = 60.0;
+
   bool _enabled = false;
   double _intervalMinutes = 60.0; // Default 60 minutes
   bool _isLoading = true;
@@ -236,17 +275,30 @@ class _SpO2MeasurementWidgetState extends State<SpO2MeasurementWidget> {
       final parameters = await healthProvider.getSpOMeasurementParam();
 
       if (parameters != null) {
+        final enabled = parameters['enabled'] as bool? ?? false;
+        final interval = parameters['interval'] as int? ?? 60;
+
         setState(() {
-          _enabled = parameters['enabled'] as bool? ?? false;
-          _intervalMinutes = (parameters['interval'] as int? ?? 60).toDouble();
+          // If interval is 0, disable the feature regardless of the enabled flag
+          _enabled = (interval > 0) ? enabled : false;
+          // Use the actual interval from the device, only default to 60 if no valid interval
+          _intervalMinutes = (interval > 0) ? interval.toDouble() : 60.0;
           _isLoading = false;
         });
+
+        // Update static variables
+        _currentEnabled = (interval > 0) ? enabled : false;
+        _currentIntervalMinutes = (interval > 0) ? interval.toDouble() : 60.0;
       } else {
         setState(() {
           _enabled = false;
           _intervalMinutes = 60.0;
           _isLoading = false;
         });
+
+        // Update static variables
+        _currentEnabled = false;
+        _currentIntervalMinutes = 60.0;
       }
     } catch (e) {
       print('Error loading SpO2 settings: $e');
@@ -255,6 +307,10 @@ class _SpO2MeasurementWidgetState extends State<SpO2MeasurementWidget> {
         _intervalMinutes = 60.0;
         _isLoading = false;
       });
+
+      // Update static variables
+      _currentEnabled = false;
+      _currentIntervalMinutes = 60.0;
     }
   }
 
@@ -333,8 +389,10 @@ class _SpO2MeasurementWidgetState extends State<SpO2MeasurementWidget> {
                 onChanged: (value) {
                   setState(() {
                     _enabled = value;
+                    _currentEnabled = value; // Update static variable
                   });
-                  widget.onValueChanged(_enabled, _intervalMinutes.round());
+                  // Don't call onValueChanged here - only update local state
+                  // The actual save will happen when user clicks "Save Changes"
                 },
                 activeColor: const Color(0xFF4ECDC4),
                 activeTrackColor: const Color(0xFF4ECDC4).withOpacity(0.3),
@@ -395,8 +453,10 @@ class _SpO2MeasurementWidgetState extends State<SpO2MeasurementWidget> {
                 onChanged: (value) {
                   setState(() {
                     _intervalMinutes = value;
+                    _currentIntervalMinutes = value; // Update static variable
                   });
-                  widget.onValueChanged(_enabled, value.round());
+                  // Don't call onValueChanged here - only update local state
+                  // The actual save will happen when user clicks "Save Changes"
                 },
               ),
             ),
@@ -1745,9 +1805,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
             icon: Icons.monitor_heart,
             initialValue: _currentInterval ?? 60,
             onValueChanged: (value) {
-              setState(() {
-                _currentInterval = value;
-              });
+              // This callback is no longer used since we save only when user clicks "Save Changes"
+              // Keeping it for compatibility but it won't be called
             },
           ),
 
@@ -1755,55 +1814,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
           // Blood Oxygen (SpO2) Measurement Settings
           SpO2MeasurementWidget(
-            onValueChanged: (enabled, interval) async {
-              setState(() {
-                _currentSpO2Enabled = enabled;
-                _currentSpO2Interval = interval;
-              });
-
-              // Save SpO2 settings
-              try {
-                final healthProvider = Provider.of<HealthProvider>(
-                  context,
-                  listen: false,
-                );
-
-                final parameters = {
-                  'enabled': enabled,
-                  'interval': interval,
-                  'autoMeasure': enabled,
-                };
-
-                final success = await healthProvider.setSpOMeasurementParam(
-                  parameters,
-                );
-
-                if (success) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('SpO2 settings saved successfully'),
-                      backgroundColor: Colors.green,
-                      duration: const Duration(seconds: 2),
-                    ),
-                  );
-                } else {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Failed to save SpO2 settings'),
-                      backgroundColor: Colors.red,
-                      duration: Duration(seconds: 2),
-                    ),
-                  );
-                }
-              } catch (e) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('Error saving SpO2 settings: $e'),
-                    backgroundColor: Colors.red,
-                    duration: const Duration(seconds: 2),
-                  ),
-                );
-              }
+            onValueChanged: (enabled, interval) {
+              // This callback is no longer used since we save only when user clicks "Save Changes"
+              // Keeping it for compatibility but it won't be called
             },
           ),
 
@@ -1869,10 +1882,74 @@ class _DashboardScreenState extends State<DashboardScreen> {
               Expanded(
                 child: ElevatedButton(
                   onPressed: () async {
-                    // Save changes
-                    if (_currentInterval != null) {
-                      await _setInterval(_currentInterval!);
+                    print('DashboardScreen: Save button pressed!');
+
+                    // Save duration changes
+                    final durationValue = DurationSliderWidget.getCurrentValue(
+                      context,
+                    );
+                    if (durationValue != null) {
+                      print(
+                        'DashboardScreen: Saving duration value: $durationValue',
+                      );
+                      await _setInterval(durationValue);
                     }
+
+                    // Save SpO2 settings
+                    final spo2Values = SpO2MeasurementWidget.getCurrentValues(
+                      context,
+                    );
+                    print(
+                      'DashboardScreen: SpO2 values from widget: $spo2Values',
+                    );
+
+                    if (spo2Values != null) {
+                      try {
+                        final healthProvider = Provider.of<HealthProvider>(
+                          context,
+                          listen: false,
+                        );
+
+                        final parameters = {
+                          'enabled': spo2Values.$1,
+                          'interval': spo2Values.$2,
+                          'autoMeasure': spo2Values.$1,
+                        };
+
+                        print(
+                          'DashboardScreen: Sending SpO2 parameters to Android: $parameters',
+                        );
+
+                        final success = await healthProvider
+                            .setSpOMeasurementParam(parameters);
+
+                        print('DashboardScreen: SpO2 save result: $success');
+
+                        if (!success) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Failed to save SpO2 settings'),
+                              backgroundColor: Colors.red,
+                              duration: Duration(seconds: 2),
+                            ),
+                          );
+                          return;
+                        }
+                      } catch (e) {
+                        print(
+                          'DashboardScreen: Error saving SpO2 settings: $e',
+                        );
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Error saving SpO2 settings: $e'),
+                            backgroundColor: Colors.red,
+                            duration: const Duration(seconds: 2),
+                          ),
+                        );
+                        return;
+                      }
+                    }
+
                     Navigator.of(context).pop();
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(

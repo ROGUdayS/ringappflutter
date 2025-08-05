@@ -1509,8 +1509,10 @@ class HealthService {
       print('HealthService: Setting SpO2 measurement parameters: $parameters');
 
       if (Platform.isIOS) {
+        print('HealthService: Using iOS implementation');
         return await _setSpOMeasurementParamIOS(parameters);
       } else {
+        print('HealthService: Using Android implementation');
         return await _setSpOMeasurementParamAndroid(parameters);
       }
     } catch (e) {
@@ -1587,6 +1589,9 @@ class HealthService {
     Map<String, dynamic> parameters,
   ) async {
     try {
+      print(
+        'HealthService: Calling Android setSpOMeasurementParam with parameters: $parameters',
+      );
       final result = await bluetoothChannel.invokeMethod<bool>(
         'setSpOMeasurementParam',
         {'parameters': parameters},

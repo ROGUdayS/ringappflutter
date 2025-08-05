@@ -282,8 +282,8 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             "setAutoReconnection" -> setAutoReconnection(call, result)
             "getHealthMeasurementDuration" -> getHealthMeasurementDuration(result)
             "setHealthMeasurementDuration" -> setHealthMeasurementDuration(call.arguments as Int, result)
-            "getSpOMeasurementParam" -> getSpOMeasurementParam(result)
-            "setSpOMeasurementParam" -> setSpOMeasurementParam(call, result)
+            "getSpOMeasurementParam" -> getSpoMeasurementParam(result)
+            "setSpOMeasurementParam" -> setSpoMeasurementParam(call, result)
             "getHeartRateHistory" -> getHeartRateHistory(call, result)
             "getTemperatureHistory" -> getTemperatureHistory(call, result)
             else -> result.notImplemented()
@@ -3712,7 +3712,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                             
                             mainHandler.post {
                                 // After sync completes, retrieve additional data and send to Flutter
-                                if (!retrieveDataInProgress) {
+                                if (!retrieveDataInProgress && !hasRepliedToSync) {
                                     retrieveAndSendAllDataToFlutter(result)
                                 }
                             }
@@ -3735,11 +3735,13 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             
             // Set a timeout in case sync doesn't complete
             mainHandler.postDelayed({
-                if (!syncCompleted && !syncError && !retrieveDataInProgress) {
+                if (!syncCompleted && !syncError && !retrieveDataInProgress && !hasRepliedToSync) {
                     println("BluetoothPlugin: Sync timeout, assuming completion")
                     mainHandler.post {
                         retrieveAndSendAllDataToFlutter(result)
                     }
+                } else {
+                    println("BluetoothPlugin: Sync timeout handler skipped - syncCompleted: $syncCompleted, syncError: $syncError, retrieveDataInProgress: $retrieveDataInProgress, hasRepliedToSync: $hasRepliedToSync")
                 }
             }, 30000) // 30 second timeout for comprehensive sync
             
@@ -3763,6 +3765,12 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             // Release sync operation lock
             isSyncOperationInProgress = false
             currentSyncResult = null
+            return
+        }
+        
+        // Check if we've already replied to this sync operation
+        if (hasRepliedToSync) {
+            println("BluetoothPlugin: Already replied to sync operation, skipping")
             return
         }
         
@@ -3956,6 +3964,9 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                                                         hasRepliedToSync = true
                                                         timeoutHandler.removeCallbacks(timeoutRunnable)
                                                         syncResult.success(true)
+                                                        println("BluetoothPlugin: Sync operation completed successfully")
+                                                    } else {
+                                                        println("BluetoothPlugin: Already replied to sync operation, skipping duplicate reply")
                                                     }
                                                     retrieveDataInProgress = false
                                                     // Release sync operation lock
@@ -3978,6 +3989,9 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                 hasRepliedToSync = true
                 timeoutHandler.removeCallbacks(timeoutRunnable)
                 syncResult.error("SYNC_ERROR", "Failed to retrieve data after sync", e.message)
+                println("BluetoothPlugin: Sync operation failed with error")
+            } else {
+                println("BluetoothPlugin: Already replied to sync operation, skipping error reply")
             }
             retrieveDataInProgress = false
             // Release sync operation lock
@@ -4625,6 +4639,9 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             // Use a flag to prevent multiple replies
             var hasReplied = false
             
+            // The SDK expects Int, not Long
+            println("BluetoothPlugin: Calling SDK with duration: $duration (Int)")
+            
             NexRingManager.get().settingsApi().setHealthMeasurementDuration(duration) { resultCode ->
                 if (!hasReplied) {
                     hasReplied = true
@@ -4649,19 +4666,15 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                                 NexRingManager.get().settingsApi().getHealthMeasurementDuration { actualDuration ->
                                     println("BluetoothPlugin: Verified measurement duration: $actualDuration seconds")
                                     if (actualDuration == duration) {
-                                        println("BluetoothPlugin: Interval setting verified successfully")
-                                        println("BluetoothPlugin: Device should now be taking automatic measurements")
-                                        println("BluetoothPlugin: IMPORTANT: Measurements will be stored on device and available when synced")
-                                        println("BluetoothPlugin: IMPORTANT: You may need to wait several minutes for measurements to accumulate")
-                                        println("BluetoothPlugin: IMPORTANT: Then sync data to see the measurements in the app")
+                                        println("BluetoothPlugin: Measurement duration verification successful")
                                     } else {
-                                        println("BluetoothPlugin: WARNING - Interval setting mismatch: expected $duration, got $actualDuration")
+                                        println("BluetoothPlugin: Measurement duration verification failed - expected: $duration, got: $actualDuration")
                                     }
                                 }
                             } catch (e: Exception) {
                                 println("BluetoothPlugin: Error verifying measurement duration: ${e.message}")
                             }
-                        }, 300L) // Same delay as demo app
+                        }, 300)
                         
                         result.success(true)
                     } else {
@@ -4677,7 +4690,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
         }
     }
     
-    private fun getSpOMeasurementParam(result: Result) {
+    private fun getSpoMeasurementParam(result: Result) {
         try {
             println("BluetoothPlugin: Getting SpO2 measurement parameters...")
             
@@ -4694,33 +4707,65 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                 return
             }
             
-            // Load parameters from local storage
-            val sharedPrefs = context.getSharedPreferences("SpO2Settings", Context.MODE_PRIVATE)
-            val enabled = sharedPrefs.getBoolean("enabled", true)
-            val interval = sharedPrefs.getInt("interval", 60)
-            val autoMeasure = sharedPrefs.getBoolean("autoMeasure", true)
+            // Use a flag to prevent multiple replies
+            var hasReplied = false
             
-            println("BluetoothPlugin: Loaded SpO2 settings from storage - enabled: $enabled, interval: $interval, autoMeasure: $autoMeasure")
-            
-            // Try to get current settings from device if possible
-            // Note: The actual SDK method may need to be updated based on the SDK documentation
-            val deviceParams = mapOf<String, Any>(
-                "enabled" to enabled,
-                "interval" to interval,
-                "autoMeasure" to autoMeasure
-            )
-            
-            println("BluetoothPlugin: SpO2 measurement parameters: $deviceParams")
-            
-            // Send event to Flutter via nexring_events channel
-            sendNexRingEvent(mapOf(
-                "type" to "spo2_interval_get",
-                "enabled" to enabled,
-                "interval" to interval,
-                "autoMeasure" to autoMeasure
-            ))
-            
-            result.success(deviceParams)
+            // Call the actual SDK method to get SpO2 measurement parameters
+            NexRingManager.get().settingsApi().getSpoMeasurementParam { pair ->
+                if (!hasReplied) {
+                    hasReplied = true
+                    
+                    val enabled = pair.first
+                    val interval = pair.second
+                    
+                    println("BluetoothPlugin: Device SpO2 settings - enabled: $enabled, interval: $interval minutes")
+                    
+                    // Trust the device's response - don't automatically convert interval 0 to 60
+                    // Only use fallback if there's no saved data and the device returns invalid values
+                    val validInterval = if (enabled && interval == 0) {
+                        // Check if we have saved data to use as fallback
+                        val sharedPrefs = context.getSharedPreferences("SpO2Settings", Context.MODE_PRIVATE)
+                        val savedInterval = sharedPrefs.getInt("interval", 0)
+                        if (savedInterval > 0) {
+                            println("BluetoothPlugin: Device returned interval 0 but enabled, using saved interval: $savedInterval")
+                            savedInterval
+                        } else {
+                            println("BluetoothPlugin: Device returned interval 0 but enabled, using default 60 minutes")
+                            60
+                        }
+                    } else {
+                        // Use the device's response as-is
+                        interval
+                    }
+                    
+                    // Store the retrieved values locally for persistence
+                    val sharedPrefs = context.getSharedPreferences("SpO2Settings", Context.MODE_PRIVATE)
+                    sharedPrefs.edit().apply {
+                        putBoolean("enabled", enabled)
+                        putInt("interval", validInterval)
+                        putBoolean("autoMeasure", enabled)
+                        apply()
+                    }
+                    
+                    val deviceParams = mapOf<String, Any>(
+                        "enabled" to enabled,
+                        "interval" to validInterval,
+                        "autoMeasure" to enabled
+                    )
+                    
+                    println("BluetoothPlugin: SpO2 measurement parameters: $deviceParams")
+                    
+                    // Send event to Flutter via nexring_events channel
+                    sendNexRingEvent(mapOf(
+                        "type" to "spo2_interval_get",
+                        "enabled" to enabled,
+                        "interval" to validInterval,
+                        "autoMeasure" to enabled
+                    ))
+                    
+                    result.success(deviceParams)
+                }
+            }
             
         } catch (e: Exception) {
             println("BluetoothPlugin: Error getting SpO2 measurement parameters: ${e.message}")
@@ -4728,7 +4773,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
         }
     }
     
-    private fun setSpOMeasurementParam(call: MethodCall, result: Result) {
+    private fun setSpoMeasurementParam(call: MethodCall, result: Result) {
         try {
             @Suppress("UNCHECKED_CAST")
             val args = call.arguments as? Map<String, Any> ?: emptyMap()
@@ -4754,52 +4799,88 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             val interval = parameters["interval"] as? Int ?: 60
             val autoMeasure = parameters["autoMeasure"] as? Boolean ?: false
             
+            println("BluetoothPlugin: Raw parameters from Flutter - enabled: $enabled, interval: $interval, autoMeasure: $autoMeasure")
+            
+            // Validate interval range (5-360 minutes as per SDK guide)
+            // If disabled, allow interval to be 0, otherwise validate range
+            val validInterval = if (!enabled) {
+                0 // When disabled, interval should be 0
+            } else if (interval < 5 || interval > 360) {
+                println("BluetoothPlugin: Invalid SpO2 interval value: $interval (must be 5-360 minutes when enabled)")
+                result.error("SPO2_PARAM_ERROR", "Invalid interval value (must be 5-360 minutes when enabled)", null)
+                return
+            } else {
+                interval
+            }
+            
+            println("BluetoothPlugin: Final SpO2 parameters - enabled: $enabled, interval: $validInterval, autoMeasure: $autoMeasure")
+            
             // Store parameters locally for persistence
             val sharedPrefs = context.getSharedPreferences("SpO2Settings", Context.MODE_PRIVATE)
             sharedPrefs.edit().apply {
                 putBoolean("enabled", enabled)
-                putInt("interval", interval)
+                putInt("interval", validInterval)
                 putBoolean("autoMeasure", autoMeasure)
                 apply()
             }
             
-            println("BluetoothPlugin: SpO2 parameters stored locally - enabled: $enabled, interval: $interval, autoMeasure: $autoMeasure")
+            println("BluetoothPlugin: SpO2 parameters stored locally - enabled: $enabled, interval: $validInterval, autoMeasure: $autoMeasure")
             
-            // Call SDK method to set SpO2 parameters on device
-            // Note: The actual SDK method name may need to be updated based on the SDK documentation
-            if (enabled && interval > 0) {
-                // Enable SpO2 measurement with the specified interval
-                // This is a placeholder - the actual SDK method should be used
-                println("BluetoothPlugin: Enabling SpO2 measurement with interval: $interval minutes")
-                
-                // TODO: Replace with actual SDK method call
-                // Example: NexRingManager.get().settingsApi().setSpO2MeasurementInterval(interval)
-                
-                // Send event to Flutter via nexring_events channel
-                sendNexRingEvent(mapOf(
-                    "type" to "spo2_interval_set",
-                    "interval" to interval,
-                    "enabled" to enabled,
-                    "success" to true
-                ))
-                
-                result.success(true)
-            } else {
-                // Disable SpO2 measurement
-                println("BluetoothPlugin: Disabling SpO2 measurement")
-                
-                // TODO: Replace with actual SDK method call
-                // Example: NexRingManager.get().settingsApi().disableSpO2Measurement()
-                
-                // Send event to Flutter via nexring_events channel
-                sendNexRingEvent(mapOf(
-                    "type" to "spo2_interval_set",
-                    "interval" to 0,
-                    "enabled" to false,
-                    "success" to true
-                ))
-                
-                result.success(true)
+            // Use a flag to prevent multiple replies
+            var hasReplied = false
+            
+            // Call the actual SDK method to set SpO2 parameters on device
+            println("BluetoothPlugin: Calling SDK setSpoMeasurementParam with enabled=$enabled, interval=$validInterval")
+            NexRingManager.get().settingsApi().setSpoMeasurementParam(enabled, validInterval) { resultCode ->
+                if (!hasReplied) {
+                    hasReplied = true
+                    println("BluetoothPlugin: Set SpO2 measurement parameters result: $resultCode")
+                    
+                    if (resultCode == 0) {
+                        println("BluetoothPlugin: SpO2 measurement parameters set successfully on device")
+                        if (enabled) {
+                            println("BluetoothPlugin: Device will now automatically measure SpO2 every $validInterval minutes")
+                        } else {
+                            println("BluetoothPlugin: SpO2 measurement has been disabled on device")
+                        }
+                        
+                        // Verify the settings were actually saved by reading them back after a short delay
+                        mainHandler.postDelayed({
+                            try {
+                                println("BluetoothPlugin: Verifying SpO2 settings after save...")
+                                NexRingManager.get().settingsApi().getSpoMeasurementParam { verificationPair ->
+                                    val verifiedEnabled = verificationPair.first
+                                    val verifiedInterval = verificationPair.second
+                                    println("BluetoothPlugin: Verification - enabled: $verifiedEnabled, interval: $verifiedInterval")
+                                    
+                                    if (verifiedEnabled == enabled && verifiedInterval == validInterval) {
+                                        println("BluetoothPlugin: SpO2 settings verification successful")
+                                    } else {
+                                        println("BluetoothPlugin: WARNING - SpO2 settings verification failed!")
+                                        println("BluetoothPlugin: Expected - enabled: $enabled, interval: $validInterval")
+                                        println("BluetoothPlugin: Got - enabled: $verifiedEnabled, interval: $verifiedInterval")
+                                    }
+                                }
+                            } catch (e: Exception) {
+                                println("BluetoothPlugin: Error verifying SpO2 settings: ${e.message}")
+                            }
+                        }, 1000) // Increased delay to 1 second for better verification
+                        
+                        // Send event to Flutter via nexring_events channel
+                        sendNexRingEvent(mapOf(
+                            "type" to "spo2_interval_set",
+                            "enabled" to enabled,
+                            "interval" to validInterval,
+                            "autoMeasure" to autoMeasure,
+                            "success" to true
+                        ))
+                        
+                        result.success(true)
+                    } else {
+                        println("BluetoothPlugin: Failed to set SpO2 measurement parameters on device")
+                        result.error("SPO2_PARAM_ERROR", "Failed to set SpO2 parameters on device", null)
+                    }
+                }
             }
             
         } catch (e: Exception) {
