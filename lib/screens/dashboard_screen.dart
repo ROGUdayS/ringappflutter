@@ -6,6 +6,7 @@ import '../providers/auth_provider.dart';
 import '../providers/bluetooth_provider.dart';
 import '../providers/ios_connection_provider.dart';
 import '../providers/health_provider.dart';
+import '../services/health_service.dart';
 
 import 'auth_screen.dart';
 import 'connect_modal.dart';
@@ -15,6 +16,7 @@ import 'spo2_test_screen.dart';
 import 'heart_rate_test_screen.dart';
 import 'health_history_screen.dart';
 import 'user_profile_screen.dart';
+import 'workout_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -23,8 +25,480 @@ class DashboardScreen extends StatefulWidget {
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
 
+class DurationSliderWidget extends StatefulWidget {
+  final String title;
+  final String description;
+  final IconData icon;
+  final int initialValue;
+  final Function(int) onValueChanged;
+
+  const DurationSliderWidget({
+    super.key,
+    required this.title,
+    required this.description,
+    required this.icon,
+    required this.initialValue,
+    required this.onValueChanged,
+  });
+
+  // Add a static method to get current value from the widget
+  static int? getCurrentValue(BuildContext context) {
+    print('DurationSliderWidget: getCurrentValue called');
+    final result = _DurationSliderWidgetState._currentStaticValue.round();
+    print(
+      'DurationSliderWidget: Returning value from static variable: $result',
+    );
+    return result;
+  }
+
+  @override
+  State<DurationSliderWidget> createState() => _DurationSliderWidgetState();
+}
+
+class _DurationSliderWidgetState extends State<DurationSliderWidget> {
+  // Static variable to store current value for easy access
+  static double _currentStaticValue = 60.0;
+
+  late double _currentValue;
+
+  @override
+  void initState() {
+    super.initState();
+    // Clamp the initial value to the valid range (10-180 seconds)
+    final clampedValue = widget.initialValue.clamp(10, 180);
+    _currentValue = clampedValue.toDouble();
+
+    // Update static variable
+    _currentStaticValue = clampedValue.toDouble();
+
+    // If the value was clamped, log it for debugging
+    if (widget.initialValue != clampedValue) {
+      print(
+        'DurationSliderWidget: Clamped initial value from ${widget.initialValue} to $clampedValue',
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: const Color(0xFF16213E),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: const Color(0xFF4ECDC4).withOpacity(0.3),
+          width: 1,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF4ECDC4).withOpacity(0.2),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(
+                  widget.icon,
+                  color: const Color(0xFF4ECDC4),
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.title,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      widget.description,
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: Colors.white.withOpacity(0.7),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 20),
+
+          // Current value display
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Current: ${_formatInterval(_currentValue.round())}',
+                style: const TextStyle(
+                  fontSize: 14,
+                  color: Colors.white,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              Text(
+                '${_currentValue.round()}s',
+                style: const TextStyle(
+                  fontSize: 16,
+                  color: Color(0xFF4ECDC4),
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 16),
+
+          // Slider
+          SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              activeTrackColor: const Color(0xFF4ECDC4),
+              inactiveTrackColor: const Color(0xFF4ECDC4).withOpacity(0.3),
+              thumbColor: const Color(0xFF4ECDC4),
+              overlayColor: const Color(0xFF4ECDC4).withOpacity(0.2),
+              trackHeight: 4,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8),
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
+            ),
+            child: Slider(
+              value: _currentValue,
+              min: 10.0,
+              max: 180.0,
+              divisions: 17, // Creates steps of 10 seconds
+              onChanged: (value) {
+                setState(() {
+                  _currentValue = value;
+                  _currentStaticValue = value; // Update static variable
+                });
+                // Don't call onValueChanged here - only update local state
+                // The actual save will happen when user clicks "Save Changes"
+              },
+            ),
+          ),
+
+          // Min/Max labels
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                '10s',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Colors.white.withOpacity(0.6),
+                ),
+              ),
+              Text(
+                '180s',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Colors.white.withOpacity(0.6),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _formatInterval(int seconds) {
+    if (seconds < 60) {
+      return '$seconds seconds';
+    } else if (seconds == 60) {
+      return '1 minute';
+    } else {
+      final minutes = seconds / 60;
+      return '${minutes.toStringAsFixed(0)} minutes';
+    }
+  }
+}
+
+class SpO2MeasurementWidget extends StatefulWidget {
+  final Function(bool enabled, int interval) onValueChanged;
+
+  const SpO2MeasurementWidget({super.key, required this.onValueChanged});
+
+  // Add a static method to get current values from the widget
+  static (bool enabled, int interval)? getCurrentValues(BuildContext context) {
+    print('SpO2MeasurementWidget: getCurrentValues called');
+
+    // Use static variables to get current values
+    // If enabled is false, return 0 for interval
+    final enabled = _SpO2MeasurementWidgetState._currentEnabled;
+    final interval = enabled
+        ? _SpO2MeasurementWidgetState._currentIntervalMinutes.round()
+        : 0;
+    final result = (enabled, interval);
+    print(
+      'SpO2MeasurementWidget: Returning values from static variables: $result',
+    );
+    return result;
+  }
+
+  @override
+  State<SpO2MeasurementWidget> createState() => _SpO2MeasurementWidgetState();
+}
+
+class _SpO2MeasurementWidgetState extends State<SpO2MeasurementWidget> {
+  // Static variables to store current values for easy access
+  static bool _currentEnabled = false;
+  static double _currentIntervalMinutes = 60.0;
+
+  bool _enabled = false;
+  double _intervalMinutes = 60.0; // Default 60 minutes
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadCurrentSettings();
+  }
+
+  Future<void> _loadCurrentSettings() async {
+    try {
+      final healthProvider = Provider.of<HealthProvider>(
+        context,
+        listen: false,
+      );
+      final parameters = await healthProvider.getSpOMeasurementParam();
+
+      if (parameters != null) {
+        final enabled = parameters['enabled'] as bool? ?? false;
+        final interval = parameters['interval'] as int? ?? 60;
+
+        setState(() {
+          // If interval is 0, disable the feature regardless of the enabled flag
+          _enabled = (interval > 0) ? enabled : false;
+          // Use the actual interval from the device, only default to 60 if no valid interval
+          _intervalMinutes = (interval > 0) ? interval.toDouble() : 60.0;
+          _isLoading = false;
+        });
+
+        // Update static variables
+        _currentEnabled = (interval > 0) ? enabled : false;
+        _currentIntervalMinutes = (interval > 0) ? interval.toDouble() : 60.0;
+      } else {
+        setState(() {
+          _enabled = false;
+          _intervalMinutes = 60.0;
+          _isLoading = false;
+        });
+
+        // Update static variables
+        _currentEnabled = false;
+        _currentIntervalMinutes = 60.0;
+      }
+    } catch (e) {
+      print('Error loading SpO2 settings: $e');
+      setState(() {
+        _enabled = false;
+        _intervalMinutes = 60.0;
+        _isLoading = false;
+      });
+
+      // Update static variables
+      _currentEnabled = false;
+      _currentIntervalMinutes = 60.0;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_isLoading) {
+      return Container(
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: const Color(0xFF16213E),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: const Color(0xFF4ECDC4).withOpacity(0.3),
+            width: 1,
+          ),
+        ),
+        child: const Center(
+          child: CircularProgressIndicator(color: Color(0xFF4ECDC4)),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: const Color(0xFF16213E),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: const Color(0xFF4ECDC4).withOpacity(0.3),
+          width: 1,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF4ECDC4).withOpacity(0.2),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Icon(
+                  Icons.air,
+                  color: Color(0xFF4ECDC4),
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Blood Oxygen (SpO2)',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Automatic SpO2 measurement',
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: Colors.white.withOpacity(0.7),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Switch(
+                value: _enabled,
+                onChanged: (value) {
+                  setState(() {
+                    _enabled = value;
+                    _currentEnabled = value; // Update static variable
+                  });
+                  // Don't call onValueChanged here - only update local state
+                  // The actual save will happen when user clicks "Save Changes"
+                },
+                activeColor: const Color(0xFF4ECDC4),
+                activeTrackColor: const Color(0xFF4ECDC4).withOpacity(0.3),
+                inactiveThumbColor: Colors.grey,
+                inactiveTrackColor: Colors.grey.withOpacity(0.3),
+              ),
+            ],
+          ),
+
+          if (_enabled) ...[
+            const SizedBox(height: 20),
+
+            // Current value display
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Current: ${_formatSpO2Interval(_intervalMinutes.round())}',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    color: Colors.white,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                Text(
+                  '${_intervalMinutes.round()} min',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    color: Color(0xFF4ECDC4),
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 16),
+
+            // Slider
+            SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                activeTrackColor: const Color(0xFF4ECDC4),
+                inactiveTrackColor: const Color(0xFF4ECDC4).withOpacity(0.3),
+                thumbColor: const Color(0xFF4ECDC4),
+                overlayColor: const Color(0xFF4ECDC4).withOpacity(0.2),
+                trackHeight: 4,
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8),
+                overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
+              ),
+              child: Slider(
+                value: _intervalMinutes,
+                min: 5.0,
+                max: Platform.isIOS
+                    ? 120.0
+                    : 360.0, // 5-120 min for iOS, 5-360 min for Android
+                divisions: Platform.isIOS
+                    ? 23
+                    : 71, // Creates steps of 5 minutes
+                onChanged: (value) {
+                  setState(() {
+                    _intervalMinutes = value;
+                    _currentIntervalMinutes = value; // Update static variable
+                  });
+                  // Don't call onValueChanged here - only update local state
+                  // The actual save will happen when user clicks "Save Changes"
+                },
+              ),
+            ),
+
+            // Min/Max labels
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  '5 min',
+                  style: TextStyle(fontSize: 12, color: Colors.white54),
+                ),
+                Text(
+                  '${Platform.isIOS ? 120 : 360} min',
+                  style: const TextStyle(fontSize: 12, color: Colors.white54),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  String _formatSpO2Interval(int minutes) {
+    if (minutes < 60) {
+      return '$minutes minutes';
+    } else if (minutes == 60) {
+      return '1 hour';
+    } else {
+      final hours = minutes / 60;
+      return '${hours.toStringAsFixed(1)} hours';
+    }
+  }
+}
+
 class _DashboardScreenState extends State<DashboardScreen> {
   int _selectedIndex = 0;
+  int _intervalRefreshKey = 0; // Add this to force FutureBuilder refresh
+  int? _currentInterval; // Track current interval locally
+  bool? _currentSpO2Enabled; // Track SpO2 enabled state
+  int? _currentSpO2Interval; // Track SpO2 interval
 
   @override
   void initState() {
@@ -41,6 +515,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
           print('DashboardScreen: Initializing iOS SDK');
           iosProvider.nexRingService.initialize();
         }
+      }
+
+      // Ensure health provider has the current user ID
+      final authProvider = Provider.of<AuthProvider>(context, listen: false);
+      final healthProvider = Provider.of<HealthProvider>(
+        context,
+        listen: false,
+      );
+      final userId = authProvider.currentUserId;
+      print('DashboardScreen: Ensuring health provider has user ID: $userId');
+      if (userId != null) {
+        healthProvider.setCurrentUser(userId);
       }
     });
   }
@@ -66,13 +552,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return SafeArea(
       child: Column(
         children: [
-          _buildHeader(authProvider),
+          if (_selectedIndex == 0) _buildHeader(authProvider),
           Expanded(
             child: IndexedStack(
               index: _selectedIndex,
               children: [
                 _buildHomeTab(),
                 _buildHealthTab(),
+                _buildWorkoutTab(),
                 _buildSettingsTab(),
               ],
             ),
@@ -91,18 +578,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (_selectedIndex == 0) ...[
-            Text(
-              'Hello, $userName',
-              style: const TextStyle(
-                fontSize: 28,
-                fontWeight: FontWeight.bold,
-                color: Colors.white,
-              ),
+          Text(
+            'Hello, $userName',
+            style: const TextStyle(
+              fontSize: 28,
+              fontWeight: FontWeight.bold,
+              color: Colors.white,
             ),
-            const SizedBox(height: 20),
-            _buildRingStatus(),
-          ],
+          ),
+          const SizedBox(height: 20),
+          _buildRingStatus(),
         ],
       ),
     );
@@ -558,13 +1043,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            'Health Analytics',
-            style: TextStyle(
-              fontSize: 24,
-              fontWeight: FontWeight.bold,
-              color: Colors.white,
-            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'Health Analytics',
+                style: TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                ),
+              ),
+              IconButton(
+                onPressed: () {
+                  _showHealthSettingsModal(context);
+                },
+                icon: const Icon(Icons.settings, color: Colors.white, size: 24),
+                tooltip: 'Health Settings',
+              ),
+            ],
           ),
           const SizedBox(height: 20),
           _buildHealthActions(),
@@ -658,6 +1155,53 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
           ],
         ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: _buildHealthActionCard(
+                'Sync Data',
+                'Sync all data from device',
+                Icons.sync,
+                () async {
+                  final healthService = HealthService();
+                  final success = await healthService.syncAllDataFromDevice();
+                  if (success) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Data sync initiated successfully!'),
+                        backgroundColor: Colors.green,
+                      ),
+                    );
+                  } else {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Failed to sync data. Please try again.'),
+                        backgroundColor: Colors.red,
+                      ),
+                    );
+                  }
+                },
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _buildHealthActionCard(
+                'Health History',
+                'View detailed health data',
+                Icons.history,
+                () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => const HealthHistoryScreen(),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
       ],
     );
   }
@@ -702,6 +1246,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
       ),
     );
+  }
+
+  Widget _buildWorkoutTab() {
+    return const WorkoutScreen();
   }
 
   Widget _buildHealthOverview() {
@@ -967,6 +1515,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
             icon: Icon(Icons.favorite),
             label: 'Health',
           ),
+          const BottomNavigationBarItem(
+            icon: Icon(Icons.fitness_center),
+            label: 'Workout',
+          ),
           BottomNavigationBarItem(
             icon: Container(
               width: 24,
@@ -1033,7 +1585,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           style: TextStyle(color: Colors.white),
         ),
         content: const Text(
-          'This will permanently delete all your stored health data (temperature, SpO2, and heart rate readings). This action cannot be undone.\n\nAre you sure you want to continue?',
+          'This will permanently delete all your stored health data (temperature, SpO2, and heart rate readings) from this app. Your device data will remain intact and can be re-synced.\n\nThis action cannot be undone.\n\nAre you sure you want to continue?',
           style: TextStyle(color: Colors.white70),
         ),
         actions: [
@@ -1094,7 +1646,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
-              content: Text('All health data has been cleared successfully'),
+              content: Text(
+                'All app health data has been cleared. Device data remains intact.',
+              ),
               backgroundColor: Colors.green,
               duration: Duration(seconds: 3),
             ),
@@ -1199,6 +1753,327 @@ class _DashboardScreenState extends State<DashboardScreen> {
     // If between 25-99% and not charging, show white
     else {
       return Colors.white;
+    }
+  }
+
+  void _showHealthSettingsModal(BuildContext context) async {
+    // Initialize current interval when modal opens
+    _currentInterval = await _getCurrentInterval();
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF1A1A2E),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      isScrollControlled: true,
+      builder: (context) => _buildHealthSettingsContent(),
+    );
+  }
+
+  Widget _buildHealthSettingsContent() {
+    return Container(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Header
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'Health Settings',
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                ),
+              ),
+              IconButton(
+                onPressed: () => Navigator.of(context).pop(),
+                icon: const Icon(Icons.close, color: Colors.white, size: 24),
+              ),
+            ],
+          ),
+          const SizedBox(height: 24),
+
+          // Heart Rate & Temperature Duration Slider
+          DurationSliderWidget(
+            title: 'Heart Rate & Temperature',
+            description: 'Measurement duration (10-180 seconds)',
+            icon: Icons.monitor_heart,
+            initialValue: _currentInterval ?? 60,
+            onValueChanged: (value) {
+              // This callback is no longer used since we save only when user clicks "Save Changes"
+              // Keeping it for compatibility but it won't be called
+            },
+          ),
+
+          const SizedBox(height: 20),
+
+          // Blood Oxygen (SpO2) Measurement Settings
+          SpO2MeasurementWidget(
+            onValueChanged: (enabled, interval) {
+              // This callback is no longer used since we save only when user clicks "Save Changes"
+              // Keeping it for compatibility but it won't be called
+            },
+          ),
+
+          const SizedBox(height: 20),
+
+          // Info Message
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: const Color(0xFF16213E).withOpacity(0.5),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: const Color(0xFF4ECDC4).withOpacity(0.3),
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.info_outline,
+                  color: const Color(0xFF4ECDC4),
+                  size: 20,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'Shorter duration uses more battery but provides more frequent updates',
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: Colors.white.withOpacity(0.8),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 24),
+
+          // Action Buttons
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    side: const BorderSide(color: Color(0xFF4ECDC4)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: const Text(
+                    'Cancel',
+                    style: TextStyle(
+                      color: Color(0xFF4ECDC4),
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: ElevatedButton(
+                  onPressed: () async {
+                    print('DashboardScreen: Save button pressed!');
+
+                    // Save duration changes
+                    final durationValue = DurationSliderWidget.getCurrentValue(
+                      context,
+                    );
+                    if (durationValue != null) {
+                      print(
+                        'DashboardScreen: Saving duration value: $durationValue',
+                      );
+                      await _setInterval(durationValue);
+                    }
+
+                    // Save SpO2 settings
+                    final spo2Values = SpO2MeasurementWidget.getCurrentValues(
+                      context,
+                    );
+                    print(
+                      'DashboardScreen: SpO2 values from widget: $spo2Values',
+                    );
+
+                    if (spo2Values != null) {
+                      try {
+                        final healthProvider = Provider.of<HealthProvider>(
+                          context,
+                          listen: false,
+                        );
+
+                        final parameters = {
+                          'enabled': spo2Values.$1,
+                          'interval': spo2Values.$2,
+                          'autoMeasure': spo2Values.$1,
+                        };
+
+                        print(
+                          'DashboardScreen: Sending SpO2 parameters to Android: $parameters',
+                        );
+
+                        final success = await healthProvider
+                            .setSpOMeasurementParam(parameters);
+
+                        print('DashboardScreen: SpO2 save result: $success');
+
+                        if (!success) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Failed to save SpO2 settings'),
+                              backgroundColor: Colors.red,
+                              duration: Duration(seconds: 2),
+                            ),
+                          );
+                          return;
+                        }
+                      } catch (e) {
+                        print(
+                          'DashboardScreen: Error saving SpO2 settings: $e',
+                        );
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Error saving SpO2 settings: $e'),
+                            backgroundColor: Colors.red,
+                            duration: const Duration(seconds: 2),
+                          ),
+                        );
+                        return;
+                      }
+                    }
+
+                    Navigator.of(context).pop();
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Settings saved successfully'),
+                        backgroundColor: Colors.green,
+                        duration: Duration(seconds: 2),
+                      ),
+                    );
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF4ECDC4),
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: const Text(
+                    'Save Changes',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<int?> _getCurrentInterval() async {
+    try {
+      int? duration;
+      if (Platform.isIOS) {
+        final iosProvider = Provider.of<IOSConnectionProvider>(
+          context,
+          listen: false,
+        );
+        duration = await iosProvider.getHealthMeasurementDuration();
+      } else {
+        final bluetoothProvider = Provider.of<BluetoothProvider>(
+          context,
+          listen: false,
+        );
+        duration = await bluetoothProvider.getHealthMeasurementDuration();
+      }
+
+      // Validate and clamp the duration to the expected range (10-180 seconds)
+      if (duration != null) {
+        final clampedDuration = duration.clamp(10, 180);
+        if (duration != clampedDuration) {
+          print(
+            '_getCurrentInterval: Clamped duration from $duration to $clampedDuration',
+          );
+        }
+        return clampedDuration;
+      }
+
+      return 60; // Default fallback
+    } catch (e) {
+      print('Error getting current interval: $e');
+      return 60; // Default fallback
+    }
+  }
+
+  Future<void> _setInterval(int newValue) async {
+    try {
+      bool success;
+      if (Platform.isIOS) {
+        final iosProvider = Provider.of<IOSConnectionProvider>(
+          context,
+          listen: false,
+        );
+        success = await iosProvider.setHealthMeasurementDuration(newValue);
+      } else {
+        final bluetoothProvider = Provider.of<BluetoothProvider>(
+          context,
+          listen: false,
+        );
+        success = await bluetoothProvider.setHealthMeasurementDuration(
+          newValue,
+        );
+      }
+
+      if (success) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Duration set to ${_formatInterval(newValue)}'),
+            backgroundColor: Colors.green,
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Failed to set duration'),
+            backgroundColor: Colors.red,
+            duration: Duration(seconds: 2),
+          ),
+        );
+      }
+    } catch (e) {
+      print('Error setting duration: $e');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Error: $e'),
+          backgroundColor: Colors.red,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    }
+  }
+
+  String _formatInterval(int seconds) {
+    if (seconds < 60) {
+      return '$seconds seconds';
+    } else if (seconds == 60) {
+      return '1 minute';
+    } else {
+      final minutes = seconds / 60;
+      return '${minutes.toStringAsFixed(0)} minutes';
     }
   }
 }

@@ -23,12 +23,15 @@ class _HeartRateTestScreenState extends State<HeartRateTestScreen> {
   void initState() {
     super.initState();
     // Initialize health provider when screen loads
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       final healthProvider = Provider.of<HealthProvider>(
         context,
         listen: false,
       );
       healthProvider.initialize();
+
+      // Refresh data from storage after sync
+      await healthProvider.refreshDataAfterSync();
 
       // Set connection status and charging status based on platform
       if (Platform.isIOS) {
@@ -49,6 +52,11 @@ class _HeartRateTestScreenState extends State<HeartRateTestScreen> {
         if (iosProvider.isConnected) {
           iosProvider.startBatteryMonitoring();
         }
+
+        // Load heart rate history from device if connected
+        if (iosProvider.isConnected && iosProvider.connectedDeviceId != null) {
+          await _loadHeartRateHistoryFromDevice(iosProvider.connectedDeviceId!);
+        }
       } else {
         final bluetoothProvider = Provider.of<BluetoothProvider>(
           context,
@@ -63,6 +71,14 @@ class _HeartRateTestScreenState extends State<HeartRateTestScreen> {
 
         // Start periodic battery status check for Android
         _startBatteryStatusCheck();
+
+        // Load heart rate history from device if connected
+        if (bluetoothProvider.isConnected &&
+            bluetoothProvider.connectedDeviceId != null) {
+          await _loadHeartRateHistoryFromDevice(
+            bluetoothProvider.connectedDeviceId!,
+          );
+        }
       }
 
       // Start periodic heart rate event check for iOS
@@ -70,6 +86,30 @@ class _HeartRateTestScreenState extends State<HeartRateTestScreen> {
         _startHeartRateEventCheck();
       }
     });
+  }
+
+  Future<void> _loadHeartRateHistoryFromDevice(String deviceMac) async {
+    try {
+      print('HeartRateTestScreen: Loading heart rate history from device...');
+      final healthProvider = Provider.of<HealthProvider>(
+        context,
+        listen: false,
+      );
+
+      // Load all available data from the last 7 days to ensure we get all readings
+      final endTime = DateTime.now();
+      final startTime = endTime.subtract(const Duration(days: 7));
+
+      await healthProvider.loadHeartRateHistory(
+        deviceMac: deviceMac,
+        startTime: startTime,
+        endTime: endTime,
+      );
+
+      print('HeartRateTestScreen: Heart rate history loaded successfully');
+    } catch (e) {
+      print('HeartRateTestScreen: Error loading heart rate history: $e');
+    }
   }
 
   @override

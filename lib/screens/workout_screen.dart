@@ -1,0 +1,1839 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'dart:async';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../providers/auth_provider.dart';
+import '../providers/bluetooth_provider.dart';
+import '../services/nexring_service.dart';
+import '../services/workout_service.dart';
+import '../models/health_data.dart';
+import '../screens/user_profile_screen.dart';
+
+class WorkoutScreen extends StatefulWidget {
+  const WorkoutScreen({super.key});
+
+  @override
+  State<WorkoutScreen> createState() => _WorkoutScreenState();
+}
+
+class _WorkoutScreenState extends State<WorkoutScreen>
+    with SingleTickerProviderStateMixin {
+  late TabController _tabController;
+  final NexRingService _nexRingService = NexRingService();
+  final WorkoutService _workoutService = WorkoutService();
+
+  // Workout state
+  bool _isWorkoutActive = false;
+  bool _isLoading = false;
+  int _elapsedSeconds = 0;
+  Timer? _workoutTimer;
+  DateTime? _workoutStartTime;
+  int?
+  _workoutStartTimestamp; // Exact start timestamp (rounded to nearest second)
+  String? _currentDeviceId;
+  String _workoutStatus = 'Ready to start workout';
+
+  // Workout parameters
+  int _duration = 5; // Default 5 minutes
+  int _interval = 30; // Default 30 seconds
+  String _selectedActivity = 'running'; // Default activity
+  int _intensity = 1; // Default moderate intensity
+
+  // Workout data
+  List<WorkoutHistory> _workoutHistory = [];
+  UserProfile? _userProfile;
+  bool _hasProfileWarning = false;
+
+  // Supported workout types with their calorie calculation methods
+  final Map<String, Map<String, dynamic>> _supportedWorkouts = {
+    'running': {
+      'name': 'Running',
+      'icon': Icons.directions_run,
+      'color': Colors.red,
+      'calculation': 'steps', // Uses step-based calculation
+    },
+    'walking': {
+      'name': 'Walking',
+      'icon': Icons.directions_walk,
+      'color': Colors.green,
+      'calculation': 'steps', // Uses step-based calculation
+    },
+    'cycling': {
+      'name': 'Cycling',
+      'icon': Icons.directions_bike,
+      'color': Colors.blue,
+      'calculation': 'duration', // Uses duration-based calculation
+    },
+    'swimming': {
+      'name': 'Swimming',
+      'icon': Icons.pool,
+      'color': Colors.cyan,
+      'calculation': 'duration', // Uses duration-based calculation
+    },
+    'yoga': {
+      'name': 'Yoga',
+      'icon': Icons.self_improvement,
+      'color': Colors.purple,
+      'calculation': 'duration', // Uses duration-based calculation
+    },
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    _tabController = TabController(length: 2, vsync: this);
+    _tabController.addListener(() {
+      if (_tabController.index == 1) {
+        _loadWorkoutHistory();
+      }
+    });
+    _loadUserProfile();
+    _loadWorkoutState();
+    _checkWorkoutStatus();
+
+    // Check and reset any stuck workout state
+    _checkAndResetStuckWorkout();
+
+    // Listen for device connection to trigger pending workout sync
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final bluetoothProvider = Provider.of<BluetoothProvider>(
+        context,
+        listen: false,
+      );
+      bluetoothProvider.addListener(_onBluetoothStateChanged);
+
+      // Listen for workout data events from the device
+      _nexRingService.deviceEventStream.listen(_onWorkoutDataReceived);
+    });
+  }
+
+  @override
+  void dispose() {
+    _tabController.dispose();
+    _workoutTimer?.cancel();
+
+    // Remove listener
+    final bluetoothProvider = Provider.of<BluetoothProvider>(
+      context,
+      listen: false,
+    );
+    bluetoothProvider.removeListener(_onBluetoothStateChanged);
+
+    super.dispose();
+  }
+
+  void _onBluetoothStateChanged() {
+    final bluetoothProvider = Provider.of<BluetoothProvider>(
+      context,
+      listen: false,
+    );
+    if (bluetoothProvider.isConnected && _currentDeviceId != null) {
+      // Device just connected, trigger pending workout sync
+      print('WorkoutScreen: Device connected, triggering pending workout sync');
+      _syncPendingWorkouts();
+    }
+  }
+
+  void _onWorkoutDataReceived(Map<String, dynamic> event) {
+    print('WorkoutScreen: Received workout data event: $event');
+
+    if (event['type'] == 'workoutData') {
+      final statistics = event['statistics'] as Map?;
+      final entries = event['entries'] as List?;
+
+      print(
+        'WorkoutScreen: Processing workout data with ${entries?.length ?? 0} entries',
+      );
+
+      if (entries != null && entries.isNotEmpty) {
+        // Process and save the workout data
+        _processWorkoutDataFromDevice(statistics, entries);
+      } else {
+        print('WorkoutScreen: No workout entries received');
+      }
+    }
+  }
+
+  /// Calculate distance based on steps and user height
+  double _calculateDistance(int steps) {
+    if (_userProfile?.height == null) {
+      // Default calculation if no height available
+      return steps * 0.7; // Average step length of 0.7 meters
+    }
+
+    // Use SDK formula: StepLength (m) = 0.45 × Height (cm) ÷ 100
+    final stepLength = 0.45 * _userProfile!.height! / 100;
+    return stepLength * steps;
+  }
+
+  /// Calculate calories based on activity type and user profile
+  double _calculateCalories(
+    int steps,
+    int durationMinutes,
+    String activityType,
+  ) {
+    if (_userProfile?.weight == null) {
+      return 0.0; // Cannot calculate without weight
+    }
+
+    final weightKg = _userProfile!.weight!;
+    final durationHours = durationMinutes / 60.0;
+
+    // Use SDK calorie calculation formulas
+    switch (activityType.toLowerCase()) {
+      case 'running':
+        // Running: Calories = Weight (kg) × Duration (hours) × 8.0 × Intensity Multiplier
+        return weightKg * durationHours * 8.0 * _getIntensityMultiplier();
+      case 'walking':
+        // Walking: Calories = Weight (kg) × Duration (hours) × 3.5 × Intensity Multiplier
+        return weightKg * durationHours * 3.5 * _getIntensityMultiplier();
+      case 'cycling':
+        // Cycling: Calories = Weight (kg) × Duration (hours) × 6.0 × Intensity Multiplier
+        return weightKg * durationHours * 6.0 * _getIntensityMultiplier();
+      case 'swimming':
+        // Swimming: Calories = Weight (kg) × Duration (hours) × 7.0 × Intensity Multiplier
+        return weightKg * durationHours * 7.0 * _getIntensityMultiplier();
+      case 'yoga':
+        // Yoga: Calories = Weight (kg) × Duration (hours) × 2.5 × Intensity Multiplier
+        return weightKg * durationHours * 2.5 * _getIntensityMultiplier();
+      default:
+        // Default to walking calculation
+        return weightKg * durationHours * 3.5 * _getIntensityMultiplier();
+    }
+  }
+
+  /// Get intensity multiplier based on intensity level
+  double _getIntensityMultiplier() {
+    switch (_intensity) {
+      case 0: // Easy
+        return 0.7;
+      case 1: // Moderate
+        return 1.0;
+      case 2: // Hard
+        return 1.3;
+      default:
+        return 1.0;
+    }
+  }
+
+  void _processWorkoutDataFromDevice(Map? statistics, List entries) {
+    print('WorkoutScreen: Processing workout data from device');
+
+    try {
+      final authProvider = context.read<AuthProvider>();
+      final user = authProvider.user;
+
+      if (user == null) {
+        print('WorkoutScreen: No user found, cannot save workout data');
+        return;
+      }
+
+      // Calculate total steps and average heart rate from entries
+      int totalSteps = 0;
+      int totalHeartRate = 0;
+      int heartRateCount = 0;
+
+      for (final entry in entries) {
+        if (entry is Map) {
+          final steps = entry['steps'] as int? ?? 0;
+          final heartRate = entry['hr'] as int? ?? 0;
+
+          totalSteps += steps;
+          if (heartRate > 0) {
+            totalHeartRate += heartRate;
+            heartRateCount++;
+          }
+        }
+      }
+
+      final averageHeartRate = heartRateCount > 0
+          ? totalHeartRate / heartRateCount
+          : 0;
+
+      // Get device ID from current connection
+      final bluetoothProvider = Provider.of<BluetoothProvider>(
+        context,
+        listen: false,
+      );
+      final deviceId = bluetoothProvider.connectedDeviceId ?? 'unknown';
+
+      // Calculate distance and calories
+      final distance = _calculateDistance(totalSteps);
+      final calories = _calculateCalories(
+        totalSteps,
+        _duration,
+        _selectedActivity,
+      );
+
+      // Create workout history entry
+      final workoutEntry = WorkoutHistory(
+        id: DateTime.now().millisecondsSinceEpoch.toString(),
+        userId: user.uid,
+        deviceId: deviceId,
+        startTime: _workoutStartTime ?? DateTime.now(),
+        endTime: DateTime.now(),
+        workoutType: _selectedActivity,
+        durationMinutes: _duration,
+        totalSteps: totalSteps,
+        averageHeartRate: averageHeartRate.toDouble(),
+        maxHeartRate: averageHeartRate.toDouble(), // Use average as max for now
+        minHeartRate: averageHeartRate.toDouble(), // Use average as min for now
+        distance: distance,
+        calories: calories,
+        intensity: _intensity,
+        rawData: {'statistics': statistics, 'entries': entries},
+        createdAt: DateTime.now(),
+      );
+
+      // Save the workout data
+      _workoutService.saveWorkoutHistory(workoutEntry);
+
+      print(
+        'WorkoutScreen: Saved workout data - Steps: $totalSteps, Avg HR: ${averageHeartRate.round()}, Calories: ${workoutEntry.calories}',
+      );
+
+      // Refresh the workout history display
+      _loadWorkoutHistory();
+
+      // Show success message
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Workout data saved successfully!'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+    } catch (e) {
+      print('WorkoutScreen: Error processing workout data: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error saving workout data: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _loadUserProfile() async {
+    try {
+      final authProvider = context.read<AuthProvider>();
+      final user = authProvider.user;
+
+      if (user != null) {
+        print('WorkoutScreen: Loading profile for user: ${user.uid}');
+        _userProfile = await _workoutService.getUserProfile(user.uid);
+        print('WorkoutScreen: Loaded user profile: $_userProfile');
+        print(
+          'WorkoutScreen: Profile weight: ${_userProfile?.weight}, height: ${_userProfile?.height}',
+        );
+
+        final hasComplete = _workoutService.hasCompleteProfile(_userProfile);
+        print(
+          'WorkoutScreen: Profile completeness check - hasComplete: $hasComplete',
+        );
+
+        _hasProfileWarning = !hasComplete;
+        print('WorkoutScreen: Has profile warning: $_hasProfileWarning');
+
+        // Update the UI if the widget is still mounted
+        if (mounted) {
+          setState(() {});
+        }
+      } else {
+        print('WorkoutScreen: No user found in auth provider');
+      }
+    } catch (e) {
+      print('Error loading user profile: $e');
+    }
+  }
+
+  Future<void> _refreshProfile() async {
+    await _loadUserProfile();
+  }
+
+  Future<void> _loadWorkoutHistory() async {
+    try {
+      final authProvider = context.read<AuthProvider>();
+      final user = authProvider.user;
+
+      if (user != null) {
+        print('WorkoutScreen: Loading workout history for user ${user.uid}');
+        final history = await _workoutService.getRecentWorkoutHistory(user.uid);
+        print(
+          'WorkoutScreen: Loaded ${history.length} workout history entries',
+        );
+        setState(() {
+          _workoutHistory = history;
+        });
+      }
+    } catch (e) {
+      print('Error loading workout history: $e');
+    }
+  }
+
+  Future<void> _loadWorkoutState() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final isWorkoutActive = prefs.getBool('isWorkoutActive') ?? false;
+      final elapsedSeconds = prefs.getInt('elapsedSeconds') ?? 0;
+      final duration = prefs.getInt('duration') ?? 5;
+      final selectedActivity = prefs.getString('selectedActivity') ?? 'running';
+      final intensity = prefs.getInt('intensity') ?? 1;
+      final workoutStartTimeStr = prefs.getString('workoutStartTime');
+
+      // Only restore workout state if it's recent (within last 5 minutes)
+      if (isWorkoutActive && workoutStartTimeStr != null) {
+        final workoutStartTime = DateTime.parse(workoutStartTimeStr);
+        final now = DateTime.now();
+        final timeDiff = now.difference(workoutStartTime).inMinutes;
+
+        if (timeDiff < 5) {
+          setState(() {
+            _isWorkoutActive = isWorkoutActive;
+            _elapsedSeconds = elapsedSeconds;
+            _duration = duration;
+            _selectedActivity = selectedActivity;
+            _intensity = intensity;
+            _workoutStartTime = workoutStartTime;
+          });
+
+          if (_isWorkoutActive) {
+            _startWorkoutTimer();
+          }
+        } else {
+          // Clear expired workout state
+          await _clearWorkoutState();
+        }
+      }
+    } catch (e) {
+      print('Error loading workout state: $e');
+      // Clear corrupted state
+      await _clearWorkoutState();
+    }
+  }
+
+  Future<void> _saveWorkoutState() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('workout_active', _isWorkoutActive);
+      await prefs.setInt('workout_elapsed_seconds', _elapsedSeconds);
+
+      if (_isWorkoutActive) {
+        await prefs.setInt(
+          'workout_start_time',
+          DateTime.now().millisecondsSinceEpoch,
+        );
+      } else {
+        await prefs.remove('workout_start_time');
+      }
+    } catch (e) {
+      print('Error saving workout state: $e');
+    }
+  }
+
+  Future<void> _clearWorkoutState() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('workout_active');
+      await prefs.remove('workout_elapsed_seconds');
+      await prefs.remove('workout_start_time');
+    } catch (e) {
+      print('Error clearing workout state: $e');
+    }
+  }
+
+  void _startWorkoutTimer() {
+    _workoutTimer?.cancel();
+    _workoutTimer = Timer.periodic(const Duration(seconds: 1), (timer) async {
+      setState(() {
+        _elapsedSeconds++;
+      });
+
+      // Check if workout duration has been reached
+      final totalDurationSeconds = _duration * 60; // Convert minutes to seconds
+      if (_elapsedSeconds >= totalDurationSeconds) {
+        print(
+          'WorkoutScreen: Duration reached, trying to load workout data (like demo app)',
+        );
+        timer.cancel();
+
+        // Use demo app approach: try to load data when duration expires
+        _loadWorkoutDataWhenDurationExpires();
+      }
+    });
+  }
+
+  Future<void> _checkWorkoutStatus() async {
+    final bluetoothProvider = Provider.of<BluetoothProvider>(
+      context,
+      listen: false,
+    );
+
+    if (!bluetoothProvider.isConnected) {
+      setState(() {
+        _workoutStatus = 'No device connected';
+      });
+      return;
+    }
+
+    _currentDeviceId = bluetoothProvider.connectedDeviceId;
+    setState(() {
+      _workoutStatus = 'Ready to start workout';
+    });
+  }
+
+  Future<void> _forceEndWorkout() async {
+    try {
+      print('Force ending any existing workout...');
+      await _nexRingService.forceEndWorkoutMode();
+      print('Force end workout completed');
+    } catch (e) {
+      print('Error force ending workout: $e');
+    }
+  }
+
+  Future<void> _forceResetWorkoutState() async {
+    try {
+      print('WorkoutScreen: Force resetting workout state...');
+
+      // Stop timer
+      _workoutTimer?.cancel();
+      _workoutTimer = null;
+
+      // Reset state
+      setState(() {
+        _isWorkoutActive = false;
+        _elapsedSeconds = 0;
+        _workoutStartTime = null;
+        _isLoading = false;
+        _workoutStatus = 'Ready to start workout';
+      });
+
+      // Clear from storage
+      await _clearWorkoutState();
+
+      print('WorkoutScreen: Workout state reset successfully');
+    } catch (e) {
+      print('WorkoutScreen: Error resetting workout state: $e');
+    }
+  }
+
+  Future<void> _startWorkout() async {
+    // Remove the loading guard - always allow starting new workouts
+    print(
+      'WorkoutScreen: Starting workout - current state: _isLoading=$_isLoading, _isWorkoutActive=$_isWorkoutActive',
+    );
+
+    // Check if user has complete profile for accurate calculations
+    if (_hasProfileWarning) {
+      _showProfileWarning();
+      return;
+    }
+
+    // Reset any existing workout state first
+    setState(() {
+      _isWorkoutActive = false;
+      _elapsedSeconds = 0;
+      _workoutStartTime = null;
+      _isLoading = true;
+      _workoutStatus = 'Preparing workout mode...';
+    });
+
+    try {
+      // Force end any existing workout (non-blocking)
+      try {
+        print('Force ending any existing workout...');
+        await _nexRingService.forceEndWorkoutMode().timeout(
+          const Duration(seconds: 5),
+          onTimeout: () {
+            print('Force end workout timed out, continuing...');
+            return false;
+          },
+        );
+        print('Force end workout completed');
+      } catch (e) {
+        print('Error force ending workout: $e');
+        // Continue anyway - don't let this block new workout
+      }
+
+      setState(() {
+        _workoutStatus = 'Starting workout mode...';
+      });
+
+      print(
+        'WorkoutScreen: Calling startWorkoutMode with interval=$_interval, duration=$_duration',
+      );
+      final success = await _nexRingService
+          .startWorkoutMode(
+            interval: _interval,
+            duration: _duration,
+            isRunning:
+                _selectedActivity == 'running' ||
+                _selectedActivity == 'walking',
+          )
+          .timeout(
+            const Duration(seconds: 15),
+            onTimeout: () {
+              print('WorkoutScreen: startWorkoutMode timed out');
+              return false;
+            },
+          );
+
+      print('WorkoutScreen: startWorkoutMode result: $success');
+
+      if (success) {
+        setState(() {
+          _isWorkoutActive = true;
+          _elapsedSeconds = 0;
+          _workoutStatus = 'Workout mode active';
+          _isLoading = false;
+          _workoutStartTime = DateTime.now();
+          // Store the exact start timestamp (rounded to nearest second like demo app)
+          _workoutStartTimestamp =
+              DateTime.now().millisecondsSinceEpoch ~/ 1000 * 1000;
+        });
+
+        _startWorkoutTimer();
+        await _saveWorkoutState();
+
+        print('WorkoutScreen: Workout started successfully');
+        _showSuccessSnackBar('Workout mode started successfully');
+      } else {
+        setState(() {
+          _workoutStatus = 'Failed to start workout mode';
+          _isLoading = false;
+        });
+        print('WorkoutScreen: Failed to start workout mode');
+        _showErrorSnackBar('Failed to start workout mode');
+      }
+    } catch (e) {
+      print('WorkoutScreen: Error in _startWorkout: $e');
+      setState(() {
+        _workoutStatus = 'Error: ${e.toString()}';
+        _isLoading = false;
+      });
+      _showErrorSnackBar('Error starting workout mode: $e');
+    }
+  }
+
+  Future<void> _loadWorkoutDataWhenDurationExpires() async {
+    try {
+      setState(() {
+        _isLoading = true;
+        _workoutStatus = 'Loading workout data...';
+      });
+
+      // Stop the timer
+      _workoutTimer?.cancel();
+      _workoutTimer = null;
+
+      // First, end the workout mode to ensure data is finalized (per SDK guide)
+      print('WorkoutScreen: Ending workout mode to finalize data...');
+      bool endSuccess = false;
+      try {
+        endSuccess = await _nexRingService.endWorkoutMode().timeout(
+          const Duration(seconds: 10),
+          onTimeout: () {
+            print('End workout mode timed out, continuing...');
+            return false;
+          },
+        );
+      } catch (e) {
+        print('WorkoutScreen: Error ending workout mode: $e');
+        endSuccess = false;
+      }
+
+      if (endSuccess) {
+        print('WorkoutScreen: Workout mode ended successfully');
+      } else {
+        print('WorkoutScreen: Failed to end workout mode, but continuing...');
+      }
+
+      // Wait a moment for device to process the end workout
+      await Future.delayed(const Duration(seconds: 3));
+
+      // Use demo app approach: just trigger sync and let native side handle data retrieval
+      print('WorkoutScreen: Triggering sync (like demo app)');
+      setState(() {
+        _workoutStatus = 'Syncing data from device...';
+      });
+
+      try {
+        final syncSuccess = await _nexRingService.syncWorkoutData().timeout(
+          const Duration(seconds: 15),
+          onTimeout: () {
+            print('Sync timed out');
+            return false;
+          },
+        );
+
+        if (syncSuccess) {
+          print('WorkoutScreen: Sync completed successfully');
+          // The native side will automatically send workout data via onWorkoutData callback
+          // when sync completes (like demo app's DeviceManager.onSyncDataFromDevice)
+        } else {
+          print('WorkoutScreen: Sync failed');
+        }
+      } catch (e) {
+        print('WorkoutScreen: Error during sync: $e');
+      }
+
+      // Create workout history entry with metadata (non-blocking)
+      // Note: rawData will be received via onWorkoutData callback from native side
+      try {
+        await _createWorkoutHistoryEntry(
+          null,
+        ); // Will be updated when data is received
+      } catch (e) {
+        print('WorkoutScreen: Error creating workout history: $e');
+        // Continue anyway
+      }
+
+      // Always reset workout state regardless of success/failure
+      setState(() {
+        _isWorkoutActive = false;
+        _elapsedSeconds = 0;
+        _workoutStartTime = null;
+        _isLoading = false;
+        _workoutStatus = 'Ready to start workout';
+      });
+
+      // Clear workout state from storage
+      await _clearWorkoutState();
+    } catch (e) {
+      print('WorkoutScreen: Error loading workout data: $e');
+      setState(() {
+        _isLoading = false;
+        _workoutStatus = 'Error loading workout data';
+        _isWorkoutActive = false;
+        _elapsedSeconds = 0;
+        _workoutStartTime = null;
+      });
+      _showErrorSnackBar('Error loading workout data: $e');
+    }
+  }
+
+  Future<void> _endWorkoutSimple() async {
+    try {
+      setState(() {
+        _isLoading = true;
+        _workoutStatus = 'Ending workout...';
+      });
+
+      // Stop the timer
+      _workoutTimer?.cancel();
+      _workoutTimer = null;
+
+      // End workout mode on device (simple approach like demo app)
+      bool success = false;
+      try {
+        success = await _nexRingService.endWorkoutMode().timeout(
+          const Duration(seconds: 10), // Shorter timeout like demo app
+          onTimeout: () {
+            print('End workout mode timed out, continuing...');
+            return false;
+          },
+        );
+      } catch (e) {
+        print('WorkoutScreen: Error ending workout mode: $e');
+        success = false;
+      }
+
+      if (success) {
+        print('WorkoutScreen: Workout ended successfully, loading data...');
+        setState(() {
+          _workoutStatus = 'Workout ended. Loading data...';
+        });
+
+        // Wait a moment for device to process (like demo app)
+        await Future.delayed(const Duration(seconds: 2));
+
+        // Use demo app approach: sync first, then get data
+        print('WorkoutScreen: Starting sync to retrieve workout data...');
+        setState(() {
+          _workoutStatus = 'Syncing data from device...';
+        });
+
+        Map<String, dynamic>? rawData;
+        try {
+          // Trigger sync (like demo app's DeviceManager.onBleReady())
+          final syncSuccess = await _nexRingService.syncWorkoutData().timeout(
+            const Duration(seconds: 15),
+            onTimeout: () {
+              print('Sync timed out');
+              return false;
+            },
+          );
+
+          if (syncSuccess) {
+            setState(() {
+              _workoutStatus = 'Data synced. Loading workout data...';
+            });
+
+            // Wait for sync to complete (like demo app waits for LOAD_DATA_STATE_COMPLETED)
+            await Future.delayed(const Duration(seconds: 5));
+
+            // Now get workout data (like demo app's workoutDetailViewModel?.loadData())
+            try {
+              // Use exact timestamps like demo app
+              final startTs =
+                  _workoutStartTimestamp ??
+                  _workoutStartTime?.millisecondsSinceEpoch ??
+                  DateTime.now()
+                      .subtract(Duration(minutes: _duration))
+                      .millisecondsSinceEpoch;
+              final endTs =
+                  startTs +
+                  (_duration * 60 * 1000); // startTs + duration in milliseconds
+
+              print(
+                'WorkoutScreen: Getting workout data from $startTs to $endTs',
+              );
+              rawData = await _nexRingService
+                  .getWorkoutData(startTs: startTs, endTs: endTs)
+                  .timeout(
+                    const Duration(seconds: 10),
+                    onTimeout: () {
+                      print('Get workout data timed out after sync');
+                      return null;
+                    },
+                  );
+            } catch (e) {
+              print('WorkoutScreen: Error getting workout data after sync: $e');
+            }
+          } else {
+            print('WorkoutScreen: Sync failed');
+          }
+        } catch (e) {
+          print('WorkoutScreen: Error during sync: $e');
+        }
+
+        // Create workout history entry with metadata (non-blocking)
+        try {
+          await _createWorkoutHistoryEntry(rawData);
+        } catch (e) {
+          print('WorkoutScreen: Error creating workout history: $e');
+          // Continue anyway
+        }
+      } else {
+        print('WorkoutScreen: Failed to end workout on device');
+        setState(() {
+          _workoutStatus = 'Failed to end workout';
+        });
+        _showErrorSnackBar('Failed to end workout');
+      }
+
+      // Always reset workout state regardless of success/failure
+      setState(() {
+        _isWorkoutActive = false;
+        _elapsedSeconds = 0;
+        _workoutStartTime = null;
+        _isLoading = false;
+        _workoutStatus = 'Ready to start workout';
+      });
+
+      // Clear workout state from storage
+      await _clearWorkoutState();
+    } catch (e) {
+      print('WorkoutScreen: Error ending workout: $e');
+      setState(() {
+        _isLoading = false;
+        _workoutStatus = 'Error ending workout';
+        _isWorkoutActive = false;
+        _elapsedSeconds = 0;
+        _workoutStartTime = null;
+      });
+      _showErrorSnackBar('Error ending workout: $e');
+    }
+  }
+
+  Future<void> _endWorkout() async {
+    try {
+      setState(() {
+        _isLoading = true;
+        _workoutStatus = 'Ending workout...';
+      });
+
+      // Stop the timer
+      _workoutTimer?.cancel();
+      _workoutTimer = null;
+
+      // End workout mode on device (with timeout)
+      bool success = false;
+      try {
+        success = await _nexRingService.endWorkoutMode().timeout(
+          const Duration(seconds: 60), // Extended timeout for native callback
+          onTimeout: () {
+            print('End workout mode timed out, continuing...');
+            return false;
+          },
+        );
+      } catch (e) {
+        print('WorkoutScreen: Error ending workout mode: $e');
+        success = false;
+      }
+
+      if (success) {
+        setState(() {
+          _workoutStatus = 'Workout ended. Syncing data...';
+        });
+
+        // Wait a moment for device to process
+        await Future.delayed(const Duration(seconds: 2));
+
+        // Try to sync workout data from device (non-blocking with timeout)
+        Map<String, dynamic>? rawData;
+        try {
+          final syncSuccess = await _nexRingService.syncWorkoutData().timeout(
+            const Duration(seconds: 15),
+            onTimeout: () {
+              print('Sync timed out, continuing...');
+              return false;
+            },
+          );
+
+          if (syncSuccess) {
+            setState(() {
+              _workoutStatus = 'Data synced. Loading workout data...';
+            });
+
+            // Wait for sync to complete
+            await Future.delayed(const Duration(seconds: 3));
+
+            // Try to get workout data (non-blocking with timeout)
+            try {
+              final now = DateTime.now();
+              final startTs = now
+                  .subtract(const Duration(hours: 24))
+                  .millisecondsSinceEpoch;
+              final endTs = now.millisecondsSinceEpoch;
+
+              rawData = await _nexRingService
+                  .getWorkoutData(startTs: startTs, endTs: endTs)
+                  .timeout(
+                    const Duration(seconds: 5),
+                    onTimeout: () {
+                      print('Get workout data timed out');
+                      return null;
+                    },
+                  );
+            } catch (e) {
+              print('WorkoutScreen: Error getting workout data: $e');
+              // Continue anyway - workout is still completed
+            }
+          } else {
+            print('WorkoutScreen: Sync failed, but workout is still completed');
+            setState(() {
+              _workoutStatus = 'Workout completed (sync failed)';
+            });
+          }
+        } catch (e) {
+          print('WorkoutScreen: Error during sync: $e');
+          setState(() {
+            _workoutStatus = 'Workout completed (sync error)';
+          });
+        }
+
+        // Create workout history entry with metadata (non-blocking)
+        try {
+          await _createWorkoutHistoryEntry(rawData);
+        } catch (e) {
+          print('WorkoutScreen: Error creating workout history: $e');
+          // Continue anyway
+        }
+      } else {
+        print('WorkoutScreen: Failed to end workout on device');
+        setState(() {
+          _workoutStatus = 'Failed to end workout';
+        });
+        _showErrorSnackBar('Failed to end workout');
+      }
+
+      // Always reset workout state regardless of success/failure
+      setState(() {
+        _isWorkoutActive = false;
+        _elapsedSeconds = 0;
+        _workoutStartTime = null;
+        _isLoading = false;
+        _workoutStatus = 'Ready to start workout';
+      });
+
+      // Clear workout state from storage
+      await _clearWorkoutState();
+    } catch (e) {
+      print('WorkoutScreen: Error ending workout: $e');
+      setState(() {
+        _isLoading = false;
+        _workoutStatus = 'Error ending workout';
+        _isWorkoutActive = false;
+        _elapsedSeconds = 0;
+        _workoutStartTime = null;
+      });
+      _showErrorSnackBar('Error ending workout: $e');
+    }
+  }
+
+  Future<void> _createWorkoutHistoryEntry(Map<String, dynamic>? rawData) async {
+    try {
+      final authProvider = context.read<AuthProvider>();
+      final user = authProvider.user;
+
+      if (user == null ||
+          _workoutStartTime == null ||
+          _currentDeviceId == null) {
+        print('WorkoutScreen: Missing user or workout session data');
+        return;
+      }
+
+      final endTime = DateTime.now();
+      final durationMinutes = endTime.difference(_workoutStartTime!).inMinutes;
+
+      print(
+        'WorkoutScreen: Creating workout history entry - Duration: ${durationMinutes}min, Activity: $_selectedActivity, Intensity: $_intensity',
+      );
+
+      // Store user profile data with the workout for later calculations
+      final userProfileData = _userProfile?.toJson() ?? {};
+
+      final workout = await _workoutService.createWorkoutHistoryWithMetadata(
+        userId: user.uid,
+        deviceId: _currentDeviceId!,
+        startTime: _workoutStartTime!,
+        endTime: endTime,
+        workoutType: _selectedActivity,
+        durationMinutes: durationMinutes,
+        intensity: _intensity,
+        userProfile: _userProfile ?? UserProfile(userId: user.uid),
+        rawData: rawData != null
+            ? {...rawData, 'userProfile': userProfileData}
+            : {'userProfile': userProfileData},
+      );
+
+      if (workout != null) {
+        print('WorkoutScreen: Created workout history entry successfully');
+        await _loadWorkoutHistory();
+        _showSuccessSnackBar(
+          'Workout saved: ${workout.calories.toStringAsFixed(0)} calories burned',
+        );
+      } else {
+        print('WorkoutScreen: Failed to create workout history entry');
+        _showSuccessSnackBar('Workout completed successfully');
+      }
+    } catch (e) {
+      print('WorkoutScreen: Error creating workout history entry: $e');
+      _showSuccessSnackBar('Workout completed successfully');
+    }
+  }
+
+  Future<void> _syncWorkoutData() async {
+    try {
+      setState(() {
+        _workoutStatus = 'Syncing data from device...';
+      });
+
+      final success = await _nexRingService.syncWorkoutData();
+      if (success) {
+        setState(() {
+          _workoutStatus = 'Data synced successfully. Loading workout data...';
+        });
+
+        await Future.delayed(const Duration(seconds: 2));
+        await _getWorkoutData();
+      } else {
+        setState(() {
+          _workoutStatus = 'Failed to sync data';
+        });
+      }
+    } catch (e) {
+      setState(() {
+        _workoutStatus = 'Error syncing data: $e';
+      });
+    }
+  }
+
+  Future<void> _getWorkoutData() async {
+    setState(() {
+      _isLoading = true;
+      _workoutStatus = 'Loading workout data...';
+    });
+
+    try {
+      final now = DateTime.now();
+      final startTs = now
+          .subtract(const Duration(hours: 24))
+          .millisecondsSinceEpoch;
+      final endTs = now.millisecondsSinceEpoch;
+
+      print('WorkoutScreen: Loading workout data from $startTs to $endTs');
+
+      final data = await _nexRingService.getWorkoutData(
+        startTs: startTs,
+        endTs: endTs,
+      );
+
+      print('WorkoutScreen: Received workout data: $data');
+
+      if (data != null) {
+        // This method is now deprecated - workout history is created in _createWorkoutHistoryEntry
+        print(
+          'WorkoutScreen: Workout data received but processing is handled elsewhere',
+        );
+      } else {
+        setState(() {
+          _isLoading = false;
+          _workoutStatus = 'No workout data found';
+        });
+      }
+    } catch (e) {
+      setState(() {
+        _isLoading = false;
+        _workoutStatus = 'Error loading workout data: $e';
+      });
+    }
+  }
+
+  Future<void> _syncPendingWorkouts() async {
+    try {
+      final authProvider = context.read<AuthProvider>();
+      final user = authProvider.user;
+
+      if (user == null) {
+        print('WorkoutScreen: No user found for pending workout sync');
+        return;
+      }
+
+      print('WorkoutScreen: Checking for pending workout syncs...');
+      final pendingWorkouts = await _workoutService.getPendingWorkoutSyncs(
+        user.uid,
+      );
+
+      if (pendingWorkouts.isEmpty) {
+        print('WorkoutScreen: No pending workouts to sync');
+        return;
+      }
+
+      print(
+        'WorkoutScreen: Found ${pendingWorkouts.length} pending workouts to sync',
+      );
+
+      for (final pendingWorkout in pendingWorkouts) {
+        try {
+          final workoutId = pendingWorkout['workoutId'] as String;
+          final startTime = DateTime.fromMillisecondsSinceEpoch(
+            pendingWorkout['startTime'] as int,
+          );
+          final endTime = DateTime.fromMillisecondsSinceEpoch(
+            pendingWorkout['endTime'] as int,
+          );
+
+          print(
+            'WorkoutScreen: Syncing workout $workoutId from ${startTime.toIso8601String()} to ${endTime.toIso8601String()}',
+          );
+
+          // Get workout data from device for this time range
+          final deviceData = await _nexRingService.getWorkoutData(
+            startTs: startTime.millisecondsSinceEpoch,
+            endTs: endTime.millisecondsSinceEpoch,
+          );
+
+          if (deviceData != null && deviceData.isNotEmpty) {
+            print('WorkoutScreen: Found device data for workout $workoutId');
+
+            // Update workout with device data
+            await _workoutService.updateWorkoutWithDeviceData(
+              userId: user.uid,
+              workoutId: workoutId,
+              deviceData: deviceData,
+            );
+
+            print('WorkoutScreen: Successfully synced workout $workoutId');
+          } else {
+            print('WorkoutScreen: No device data found for workout $workoutId');
+            // Remove from pending sync if no data found
+            await _workoutService.removePendingWorkoutSync(user.uid, workoutId);
+          }
+        } catch (e) {
+          print('WorkoutScreen: Error syncing pending workout: $e');
+        }
+      }
+
+      // Refresh workout history after sync
+      await _loadWorkoutHistory();
+    } catch (e) {
+      print('WorkoutScreen: Error in pending workout sync: $e');
+    }
+  }
+
+  void _showProfileWarning() {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: const Color(0xFF1A1A2E),
+        title: const Text(
+          'Complete Your Profile',
+          style: TextStyle(color: Colors.white),
+        ),
+        content: const Text(
+          'To calculate accurate distance and calories, please complete your profile with height and weight information.',
+          style: TextStyle(color: Colors.white70),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text(
+              'Later',
+              style: TextStyle(color: Color(0xFF4ECDC4)),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              Navigator.pop(context);
+              final result = await Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => const UserProfileScreen(),
+                ),
+              );
+              // Refresh profile when returning from profile screen
+              await _refreshProfile();
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF4ECDC4),
+            ),
+            child: const Text('Update Profile'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showSuccessSnackBar(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: Colors.green,
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  void _showErrorSnackBar(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: Colors.red,
+        duration: const Duration(seconds: 3),
+      ),
+    );
+  }
+
+  String _formatDuration(int seconds) {
+    final minutes = seconds ~/ 60;
+    final remainingSeconds = seconds % 60;
+    return '${minutes.toString().padLeft(2, '0')}:${remainingSeconds.toString().padLeft(2, '0')}';
+  }
+
+  String _formatRemainingTime(int totalSeconds, int elapsedSeconds) {
+    final remainingSeconds = totalSeconds - elapsedSeconds;
+    if (remainingSeconds <= 0) return '00:00';
+    final minutes = remainingSeconds ~/ 60;
+    final seconds = remainingSeconds % 60;
+    return '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF1A1A2E),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF1A1A2E),
+        title: const Text(
+          'Workout Mode',
+          style: TextStyle(color: Colors.white),
+        ),
+        elevation: 0,
+        bottom: TabBar(
+          controller: _tabController,
+          indicatorColor: const Color(0xFF4ECDC4),
+          labelColor: const Color(0xFF4ECDC4),
+          unselectedLabelColor: Colors.grey,
+          tabs: const [
+            Tab(text: 'Start Workout'),
+            Tab(text: 'Workout History'),
+          ],
+        ),
+      ),
+      body: TabBarView(
+        controller: _tabController,
+        children: [_buildStartWorkoutTab(), _buildWorkoutHistoryTab()],
+      ),
+    );
+  }
+
+  Widget _buildStartWorkoutTab() {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Device Status
+          Consumer<BluetoothProvider>(
+            builder: (context, bluetoothProvider, child) {
+              if (!bluetoothProvider.isConnected) {
+                return Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.red.withOpacity(0.2),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.red, width: 1),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.error, color: Colors.red),
+                      SizedBox(width: 8),
+                      Text(
+                        'No device connected',
+                        style: TextStyle(color: Colors.red),
+                      ),
+                    ],
+                  ),
+                );
+              }
+              return const SizedBox.shrink();
+            },
+          ),
+
+          const SizedBox(height: 20),
+
+          // Activity Type and Intensity Selection (same row)
+          Row(
+            children: [
+              // Activity Type Dropdown
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Activity',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        color: const Color.fromARGB(255, 44, 44, 59),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: Colors.grey.withOpacity(0.3)),
+                      ),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          value: _selectedActivity,
+                          isExpanded: true,
+                          dropdownColor: const Color.fromARGB(255, 44, 44, 59),
+                          style: const TextStyle(color: Colors.white),
+                          items: _supportedWorkouts.keys.map((activityKey) {
+                            final activity = _supportedWorkouts[activityKey]!;
+                            return DropdownMenuItem<String>(
+                              value: activityKey,
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    activity['icon'],
+                                    color: activity['color'],
+                                    size: 20,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(activity['name']),
+                                ],
+                              ),
+                            );
+                          }).toList(),
+                          onChanged: (String? newValue) {
+                            if (newValue != null) {
+                              setState(() {
+                                _selectedActivity = newValue;
+                              });
+                            }
+                          },
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 16),
+              // Intensity Selection
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Intensity',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    _buildCompactIntensitySelector(),
+                  ],
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 30),
+
+          // Clickable Stopwatch-like Timer Display
+          Center(
+            child: GestureDetector(
+              onTap: _isWorkoutActive ? _endWorkout : _startWorkout,
+              child: Container(
+                width: 200,
+                height: 200,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: const Color.fromARGB(255, 44, 44, 59),
+                  border: Border.all(
+                    color: _isLoading
+                        ? Colors.grey.withOpacity(0.5)
+                        : const Color(0xFF4ECDC4),
+                    width: 3,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: _isLoading
+                          ? Colors.grey.withOpacity(0.1)
+                          : const Color(0xFF4ECDC4).withOpacity(0.3),
+                      blurRadius: 20,
+                      spreadRadius: 5,
+                    ),
+                  ],
+                ),
+                child: Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      if (_isLoading) ...[
+                        const SizedBox(
+                          width: 30,
+                          height: 30,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 3,
+                            valueColor: AlwaysStoppedAnimation<Color>(
+                              Color(0xFF4ECDC4),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        const Text(
+                          'Loading...',
+                          style: TextStyle(fontSize: 14, color: Colors.grey),
+                        ),
+                      ] else ...[
+                        Text(
+                          _isWorkoutActive
+                              ? _formatRemainingTime(
+                                  _duration * 60,
+                                  _elapsedSeconds,
+                                )
+                              : '${_duration.toString().padLeft(2, '0')}:00',
+                          style: TextStyle(
+                            fontSize: 36,
+                            fontWeight: FontWeight.bold,
+                            color:
+                                _isWorkoutActive &&
+                                    (_duration * 60 - _elapsedSeconds) <= 60
+                                ? Colors.orange
+                                : Colors.white,
+                            fontFamily: 'monospace',
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          _isWorkoutActive
+                              ? (_duration * 60 - _elapsedSeconds) <= 60
+                                    ? 'ALMOST DONE!'
+                                    : 'TAP TO STOP'
+                              : 'TAP TO START',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: _isWorkoutActive
+                                ? const Color(0xFF4ECDC4)
+                                : Colors.grey[400],
+                            letterSpacing: 1.2,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 20),
+
+          // Reset button (when stuck)
+          if (_isLoading && _workoutStatus.contains('syncing')) ...[
+            Center(
+              child: ElevatedButton.icon(
+                onPressed: () async {
+                  await _forceResetWorkoutState();
+                  _showSuccessSnackBar(
+                    'Workout state reset. You can start a new workout now.',
+                  );
+                },
+                icon: const Icon(Icons.refresh),
+                label: const Text('Reset & Start New'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.orange,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 12,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            const Center(
+              child: Text(
+                'If stuck in syncing, click reset to start a new workout',
+                style: TextStyle(color: Colors.orange, fontSize: 12),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ],
+
+          const SizedBox(height: 30),
+
+          // Thick Duration Slider (only when not active)
+          if (!_isWorkoutActive) ...[
+            const Text(
+              'Duration',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+                color: Colors.white,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              height: 60,
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+              decoration: BoxDecoration(
+                color: const Color.fromARGB(255, 44, 44, 59),
+                borderRadius: BorderRadius.circular(30),
+                border: Border.all(color: Colors.grey.withOpacity(0.3)),
+              ),
+              child: SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  trackHeight: 8,
+                  thumbShape: const RoundSliderThumbShape(
+                    enabledThumbRadius: 12,
+                  ),
+                  overlayShape: const RoundSliderOverlayShape(
+                    overlayRadius: 20,
+                  ),
+                  activeTrackColor: const Color(0xFF4ECDC4),
+                  inactiveTrackColor: Colors.grey[600],
+                  thumbColor: const Color(0xFF4ECDC4),
+                  overlayColor: const Color(0xFF4ECDC4).withOpacity(0.2),
+                ),
+                child: Slider(
+                  value: _duration.toDouble(),
+                  min: 5,
+                  max: 180,
+                  divisions: 35,
+                  label: '${_duration} min',
+                  onChanged: (value) {
+                    setState(() {
+                      _duration = value.round();
+                    });
+                  },
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Slide to adjust (5-180 mins)',
+              style: TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+            const SizedBox(height: 20),
+          ],
+
+          // Status
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: const Color.fromARGB(255, 44, 44, 59),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: [
+                if (_isLoading)
+                  const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      valueColor: AlwaysStoppedAnimation<Color>(
+                        Color(0xFF4ECDC4),
+                      ),
+                    ),
+                  ),
+                if (_isLoading) const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    _workoutStatus,
+                    style: const TextStyle(color: Colors.white),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCompactIntensitySelector() {
+    final intensities = [
+      {'name': 'Easy', 'value': 0, 'color': Colors.green},
+      {'name': 'Moderate', 'value': 1, 'color': Colors.orange},
+      {'name': 'Hard', 'value': 2, 'color': Colors.red},
+    ];
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: const Color.fromARGB(255, 44, 44, 59),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.grey.withOpacity(0.3)),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<int>(
+          value: _intensity,
+          isExpanded: true,
+          dropdownColor: const Color.fromARGB(255, 44, 44, 59),
+          style: const TextStyle(color: Colors.white),
+          items: intensities.map((intensity) {
+            return DropdownMenuItem<int>(
+              value: intensity['value'] as int,
+              child: Row(
+                children: [
+                  Container(
+                    width: 12,
+                    height: 12,
+                    decoration: BoxDecoration(
+                      color: intensity['color'] as Color,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(intensity['name'] as String),
+                ],
+              ),
+            );
+          }).toList(),
+          onChanged: (int? newValue) {
+            if (newValue != null) {
+              setState(() {
+                _intensity = newValue;
+              });
+            }
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWorkoutHistoryTab() {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Recent Workouts',
+            style: TextStyle(
+              fontSize: 24,
+              fontWeight: FontWeight.bold,
+              color: Colors.white,
+            ),
+          ),
+          const SizedBox(height: 20),
+          if (_workoutHistory.isNotEmpty) ...[
+            ..._workoutHistory.map(
+              (workout) => _buildWorkoutHistoryCard(workout),
+            ),
+          ] else ...[
+            Container(
+              padding: const EdgeInsets.all(40),
+              decoration: BoxDecoration(
+                color: const Color.fromARGB(255, 44, 44, 59),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: const Color(0xFF4ECDC4).withOpacity(0.3),
+                  width: 1,
+                ),
+              ),
+              child: const Column(
+                children: [
+                  Icon(Icons.fitness_center, color: Colors.grey, size: 48),
+                  SizedBox(height: 16),
+                  Text(
+                    'No workout history yet',
+                    style: TextStyle(color: Colors.grey, fontSize: 18),
+                  ),
+                  SizedBox(height: 8),
+                  Text(
+                    'Complete your first workout to see it here',
+                    style: TextStyle(color: Colors.grey, fontSize: 14),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWorkoutHistoryCard(WorkoutHistory workout) {
+    final activity =
+        _supportedWorkouts[workout.workoutType] ??
+        {
+          'name': workout.workoutType,
+          'icon': Icons.fitness_center,
+          'color': Colors.grey as Color,
+        };
+
+    final activityColor = activity['color'] as Color;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color.fromARGB(255, 44, 44, 59),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: const Color(0xFF4ECDC4).withOpacity(0.3),
+          width: 1,
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: activityColor.withOpacity(0.1),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(activity['icon'], color: activityColor, size: 24),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  activity['name'].toUpperCase(),
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Duration: ${workout.formattedDuration}',
+                  style: const TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+                if (workout.totalSteps > 0) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    'Steps: ${workout.totalSteps}',
+                    style: const TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                ],
+                if (workout.distance > 0) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    'Distance: ${workout.formattedDistance}',
+                    style: const TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                ],
+                if (workout.averageHeartRate > 0) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    'Avg HR: ${workout.averageHeartRate.toStringAsFixed(0)} bpm',
+                    style: const TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                ],
+                const SizedBox(height: 4),
+                Text(
+                  workout.formattedDate,
+                  style: const TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+              ],
+            ),
+          ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                workout.calories.toStringAsFixed(0),
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                ),
+              ),
+              const Text(
+                'Calories',
+                style: TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _checkAndResetStuckWorkout() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final isWorkoutActive = prefs.getBool('workout_active') ?? false;
+      final workoutStartTime = prefs.getInt('workout_start_time');
+
+      if (isWorkoutActive && workoutStartTime != null) {
+        final startTime = DateTime.fromMillisecondsSinceEpoch(workoutStartTime);
+        final now = DateTime.now();
+        final timeDiff = now.difference(startTime).inMinutes;
+
+        // If workout has been "active" for more than 10 minutes, it's probably stuck
+        if (timeDiff > 10) {
+          print('WorkoutScreen: Detected stuck workout state, resetting...');
+          await _forceResetWorkoutState();
+          _showSuccessSnackBar(
+            'Previous workout state cleared. Ready for new workout.',
+          );
+        }
+      }
+    } catch (e) {
+      print('WorkoutScreen: Error checking stuck workout: $e');
+    }
+  }
+}

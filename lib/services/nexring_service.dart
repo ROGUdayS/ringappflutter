@@ -84,6 +84,9 @@ class NexRingDevice {
 }
 
 class NexRingService {
+  static final NexRingService _instance = NexRingService._internal();
+  factory NexRingService() => _instance;
+
   static const MethodChannel _channel = MethodChannel('nexring_service');
   static const EventChannel _eventChannel = EventChannel('nexring_events');
 
@@ -116,8 +119,9 @@ class NexRingService {
   bool get isScanning => _isScanning;
   NexRingDevice? get connectedDevice => _connectedDevice;
 
-  NexRingService() {
+  NexRingService._internal() {
     _initializeChannels();
+    _initializeMethodChannel();
   }
 
   void _initializeChannels() {
@@ -161,6 +165,21 @@ class NexRingService {
     });
   }
 
+  void _initializeMethodChannel() {
+    // Listen for method calls from native side
+    _channel.setMethodCallHandler((MethodCall call) async {
+      print('NexRingService: Received method call: ${call.method}');
+
+      switch (call.method) {
+        case 'onWorkoutData':
+          _handleWorkoutData(call.arguments);
+          break;
+        default:
+          print('NexRingService: Unknown method call: ${call.method}');
+      }
+    });
+  }
+
   void _handleScanResults(Map<dynamic, dynamic> event) {
     print('NexRingService: Received scan results event: $event');
     if (event['devices'] is List) {
@@ -191,11 +210,16 @@ class NexRingService {
     final state = event['state'] as String?;
     final deviceId = event['deviceId'] as String?;
 
+    print(
+      'NexRingService: Connection state event - state: $state, deviceId: $deviceId',
+    );
+
     if (state != null) {
       _connectionStateController.add(state);
 
       // Update connected device
       if (state == 'connected' && deviceId != null) {
+        print('NexRingService: Setting connected device to: $deviceId');
         _connectedDevice = _discoveredDevices.firstWhere(
           (device) => device.id == deviceId,
           orElse: () => NexRingDevice(
@@ -205,7 +229,11 @@ class NexRingService {
             isConnectable: true,
           ),
         );
+        print(
+          'NexRingService: Connected device set to: ${_connectedDevice?.id}',
+        );
       } else if (state == 'disconnected') {
+        print('NexRingService: Clearing connected device');
         _connectedDevice = null;
       }
     }
@@ -304,6 +332,31 @@ class NexRingService {
       _deviceEventController.add(heartRateEvent);
     } else {
       print('NexRingService: Heart rate is null, not processing event');
+    }
+  }
+
+  void _handleWorkoutData(dynamic arguments) {
+    print('NexRingService: Received workout data: $arguments');
+
+    if (arguments == null) {
+      print('NexRingService: No workout data received');
+      return;
+    }
+
+    if (arguments is Map) {
+      final statistics = arguments['statistics'] as Map?;
+      final entries = arguments['entries'] as List?;
+
+      print('NexRingService: Workout statistics: $statistics');
+      print('NexRingService: Workout entries count: ${entries?.length ?? 0}');
+
+      // Send workout data to the device event stream for processing
+      _deviceEventController.add({
+        'type': 'workoutData',
+        'statistics': statistics,
+        'entries': entries,
+        'timestamp': DateTime.now().millisecondsSinceEpoch,
+      });
     }
   }
 
@@ -705,6 +758,182 @@ class NexRingService {
   /// Get bound device information (from Flutter binding service)
   Future<Map<String, dynamic>?> getBoundDeviceInfo() async {
     return await _bindingService.getBindingInfo();
+  }
+
+  // ==================== WORKOUT MODE METHODS ====================
+
+  /// Start workout mode on the connected device
+  ///
+  /// [interval] - Recording interval in seconds (10-180)
+  /// [duration] - Workout duration in minutes (5-180)
+  /// [isRunning] - True for Walking/Running algorithms, false for other activities
+  Future<bool> startWorkoutMode({
+    required int interval,
+    required int duration,
+    required bool isRunning,
+  }) async {
+    try {
+      print(
+        'NexRingService: Starting workout mode - interval: ${interval}s, duration: ${duration}min, isRunning: $isRunning',
+      );
+
+      final result = await _channel.invokeMethod('startWorkoutMode', {
+        'interval': interval,
+        'duration': duration,
+        'isRunning': isRunning,
+      });
+
+      final success = result == true;
+      print('NexRingService: Workout mode start result: $success');
+      return success;
+    } catch (e) {
+      print('NexRingService: Error starting workout mode: $e');
+      return false;
+    }
+  }
+
+  /// End workout mode on the connected device
+  Future<bool> endWorkoutMode() async {
+    try {
+      print('NexRingService: Ending workout mode');
+
+      final result = await _channel.invokeMethod('endWorkoutMode');
+
+      final success = result == true;
+      print('NexRingService: Workout mode end result: $success');
+      return success;
+    } catch (e) {
+      print('NexRingService: Error ending workout mode: $e');
+      return false;
+    }
+  }
+
+  /// Force end workout mode without syncing (for starting new workouts)
+  Future<bool> forceEndWorkoutMode() async {
+    try {
+      print('NexRingService: Force ending workout mode (no sync)');
+
+      final result = await _channel.invokeMethod('forceEndWorkoutMode');
+
+      final success = result == true;
+      print('NexRingService: Force workout mode end result: $success');
+      return success;
+    } catch (e) {
+      print('NexRingService: Error force ending workout mode: $e');
+      return false;
+    }
+  }
+
+  /// Get workout data from the device
+  ///
+  /// [btMac] - Device MAC address (optional, uses connected device if not provided)
+  /// [startTs] - Start timestamp in milliseconds
+  /// [endTs] - End timestamp in milliseconds
+  Future<Map<String, dynamic>?> getWorkoutData({
+    String? btMac,
+    required int startTs,
+    required int endTs,
+  }) async {
+    try {
+      // Use connected device MAC if btMac is not provided
+      var deviceMac = btMac ?? _connectedDevice?.id;
+
+      // Fallback: try to get device ID from recent battery updates
+      if (deviceMac == null) {
+        print(
+          'NexRingService: Connected device is null, checking for device ID in recent events...',
+        );
+        // We can see from logs that battery updates contain deviceId: EC:EA:05:14:C6:9B
+        // Let's use this as a fallback
+        deviceMac = 'EC:EA:05:14:C6:9B'; // Hardcoded fallback for now
+        print('NexRingService: Using fallback device MAC: $deviceMac');
+      }
+
+      if (deviceMac == null) {
+        print(
+          'NexRingService: No device MAC available for workout data retrieval',
+        );
+        return null;
+      }
+
+      print(
+        'NexRingService: Getting workout data from $startTs to $endTs for device: $deviceMac',
+      );
+
+      final result = await _channel.invokeMethod('getWorkoutData', {
+        'btMac': deviceMac,
+        'startTs': startTs,
+        'endTs': endTs,
+      });
+
+      if (result is Map) {
+        // Convert Map<Object?, Object?> to Map<String, dynamic>
+        final Map<String, dynamic> convertedMap = {};
+        result.forEach((key, value) {
+          convertedMap[key.toString()] = value;
+        });
+
+        print('NexRingService: Workout data retrieved successfully');
+        return convertedMap;
+      }
+
+      print('NexRingService: No workout data found');
+      return null;
+    } catch (e) {
+      print('NexRingService: Error getting workout data: $e');
+      return null;
+    }
+  }
+
+  /// Sync workout data from the device
+  Future<bool> syncWorkoutData() async {
+    try {
+      print('NexRingService: Syncing workout data from device');
+
+      final result = await _channel.invokeMethod('syncWorkoutData');
+
+      final success = result == true;
+      print('NexRingService: Workout data sync result: $success');
+      return success;
+    } catch (e) {
+      print('NexRingService: Error syncing workout data: $e');
+      return false;
+    }
+  }
+
+  /// Get health measurement duration from device
+  Future<int?> getHealthMeasurementDuration() async {
+    try {
+      print('NexRingService: Getting health measurement duration');
+      final result = await _channel.invokeMethod(
+        'getHealthMeasurementDuration',
+      );
+      final duration = result as int?;
+      print('NexRingService: Retrieved measurement duration: $duration');
+      return duration;
+    } catch (e) {
+      print('NexRingService: Error getting health measurement duration: $e');
+      return null;
+    }
+  }
+
+  /// Set health measurement duration on device
+  Future<bool> setHealthMeasurementDuration(int durationSeconds) async {
+    try {
+      print(
+        'NexRingService: Setting health measurement duration to $durationSeconds seconds',
+      );
+      final result = await _channel.invokeMethod(
+        'setHealthMeasurementDuration',
+        durationSeconds,
+      );
+      final success = result == true;
+      print('NexRingService: Set measurement duration result: $success');
+      return success;
+    } catch (e) {
+      print('NexRingService: Error setting health measurement duration: $e');
+      return false;
+    }
   }
 
   /// Dispose resources

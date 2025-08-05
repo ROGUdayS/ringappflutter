@@ -299,6 +299,9 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
         ),
         const SizedBox(height: 16),
 
+        // Health Measurement Interval Settings
+        
+
         // Auto-Connect Toggle (Android only)
         if (!Platform.isIOS) ...[
           _buildAutoConnectToggle(provider),
@@ -1033,6 +1036,8 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
     }
     return firmwareVersion;
   }
+
+
 
   Widget _buildDeviceContent(dynamic provider) {
     return SingleChildScrollView(

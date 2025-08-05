@@ -23,12 +23,15 @@ class _TemperatureTestScreenState extends State<TemperatureTestScreen> {
   void initState() {
     super.initState();
     // Initialize health provider when screen loads
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       final healthProvider = Provider.of<HealthProvider>(
         context,
         listen: false,
       );
       healthProvider.initialize();
+
+      // Refresh data from storage after sync
+      await healthProvider.refreshDataAfterSync();
 
       // Set connection status and charging status based on platform
       if (Platform.isIOS) {
@@ -49,6 +52,13 @@ class _TemperatureTestScreenState extends State<TemperatureTestScreen> {
         if (iosProvider.isConnected) {
           iosProvider.startBatteryMonitoring();
         }
+
+        // Load temperature history from device if connected
+        if (iosProvider.isConnected && iosProvider.connectedDeviceId != null) {
+          await _loadTemperatureHistoryFromDevice(
+            iosProvider.connectedDeviceId!,
+          );
+        }
       } else {
         final bluetoothProvider = Provider.of<BluetoothProvider>(
           context,
@@ -63,6 +73,14 @@ class _TemperatureTestScreenState extends State<TemperatureTestScreen> {
 
         // Start periodic battery status check for Android
         _startBatteryStatusCheck();
+
+        // Load temperature history from device if connected
+        if (bluetoothProvider.isConnected &&
+            bluetoothProvider.connectedDeviceId != null) {
+          await _loadTemperatureHistoryFromDevice(
+            bluetoothProvider.connectedDeviceId!,
+          );
+        }
       }
 
       // Start periodic temperature event check for iOS
@@ -70,6 +88,32 @@ class _TemperatureTestScreenState extends State<TemperatureTestScreen> {
         _startTemperatureEventCheck();
       }
     });
+  }
+
+  Future<void> _loadTemperatureHistoryFromDevice(String deviceMac) async {
+    try {
+      print(
+        'TemperatureTestScreen: Loading temperature history from device...',
+      );
+      final healthProvider = Provider.of<HealthProvider>(
+        context,
+        listen: false,
+      );
+
+      // Load all available data from the last 7 days to ensure we get all readings
+      final endTime = DateTime.now();
+      final startTime = endTime.subtract(const Duration(days: 7));
+
+      await healthProvider.loadTemperatureHistory(
+        deviceMac: deviceMac,
+        startTime: startTime,
+        endTime: endTime,
+      );
+
+      print('TemperatureTestScreen: Temperature history loaded successfully');
+    } catch (e) {
+      print('TemperatureTestScreen: Error loading temperature history: $e');
+    }
   }
 
   @override

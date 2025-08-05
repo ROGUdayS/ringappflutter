@@ -153,6 +153,12 @@ class LocalStorageService {
   Future<void> saveHeartRateReading(HeartRateReading reading) async {
     if (_database == null) await initialize();
 
+    print(
+      'LocalStorageService: Saving heart rate reading for user: ${reading.userId}',
+    );
+    print('LocalStorageService: Heart rate value: ${reading.heartRate}');
+    print('LocalStorageService: Timestamp: ${reading.timestamp}');
+
     await _database!.insert('heart_rate_readings', {
       'user_id': reading.userId,
       'timestamp': reading.timestamp.toIso8601String(),
@@ -161,6 +167,7 @@ class LocalStorageService {
       'created_at': DateTime.now().toIso8601String(),
     });
 
+    print('LocalStorageService: Heart rate reading saved successfully');
     await _updateUserProfile(reading.userId, reading.deviceId);
   }
 
@@ -272,6 +279,9 @@ class LocalStorageService {
   }) async {
     if (_database == null) await initialize();
 
+    print('LocalStorageService: Getting heart rate readings for user: $userId');
+    print('LocalStorageService: Start date: $startDate, End date: $endDate');
+
     String whereClause = 'user_id = ?';
     List<dynamic> whereArgs = [userId];
 
@@ -285,12 +295,18 @@ class LocalStorageService {
       whereArgs.add(endDate.toIso8601String());
     }
 
+    print('LocalStorageService: Query: $whereClause with args: $whereArgs');
+
     final List<Map<String, dynamic>> maps = await _database!.query(
       'heart_rate_readings',
       where: whereClause,
       whereArgs: whereArgs,
       orderBy: 'timestamp DESC',
       limit: limit,
+    );
+
+    print(
+      'LocalStorageService: Found ${maps.length} heart rate readings in database',
     );
 
     return List.generate(maps.length, (i) {
@@ -449,10 +465,13 @@ class LocalStorageService {
     await saveUserProfile(newProfile);
   }
 
-  /// Clear all data for a user
+  /// Clear all health data for a user (preserves user profile and device data)
   Future<void> clearUserData(String userId) async {
     if (_database == null) await initialize();
 
+    print('LocalStorageService: Clearing health data for user: $userId');
+
+    // Clear only health data, preserve user profile and device data
     await _database!.delete(
       'temperature_readings',
       where: 'user_id = ?',
@@ -477,9 +496,10 @@ class LocalStorageService {
       whereArgs: [userId],
     );
 
-    // Clear user profile
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_userProfileKey);
+    // Note: User profile is preserved - only health data is cleared
+    print(
+      'LocalStorageService: Health data cleared successfully for user: $userId',
+    );
   }
 
   /// Get data statistics for a user
@@ -549,28 +569,38 @@ class LocalStorageService {
   /// Save user personal profile to SharedPreferences
   Future<void> saveUserPersonalProfile(UserProfile profile) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      _userPersonalProfileKey,
-      jsonEncode(profile.toJson()),
+    final userSpecificKey = '${_userPersonalProfileKey}_${profile.userId}';
+    await prefs.setString(userSpecificKey, jsonEncode(profile.toJson()));
+    print(
+      'LocalStorageService: Saved profile for user ${profile.userId} with key: $userSpecificKey',
     );
   }
 
   /// Get user personal profile from SharedPreferences
   Future<UserProfile?> getUserPersonalProfile(String userId) async {
     final prefs = await SharedPreferences.getInstance();
-    final profileJson = prefs.getString(_userPersonalProfileKey);
+    final userSpecificKey = '${_userPersonalProfileKey}_$userId';
+    final profileJson = prefs.getString(userSpecificKey);
+
+    print(
+      'LocalStorageService: Loading profile for user $userId with key: $userSpecificKey',
+    );
+    print('LocalStorageService: Profile JSON: $profileJson');
 
     if (profileJson != null) {
-      final profileData = jsonDecode(profileJson) as Map<String, dynamic>;
-      final profile = UserProfile.fromJson(profileData);
-
-      // Only return if it matches the requested user
-      if (profile.userId == userId) {
+      try {
+        final profileData = jsonDecode(profileJson) as Map<String, dynamic>;
+        final profile = UserProfile.fromJson(profileData);
+        print('LocalStorageService: Successfully loaded profile: $profile');
         return profile;
+      } catch (e) {
+        print('LocalStorageService: Error parsing profile JSON: $e');
+        return null;
       }
+    } else {
+      print('LocalStorageService: No profile found for user $userId');
+      return null;
     }
-
-    return null;
   }
 
   /// Update user personal profile
@@ -581,7 +611,9 @@ class LocalStorageService {
   /// Clear user personal profile
   Future<void> clearUserPersonalProfile(String userId) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_userPersonalProfileKey);
+    final userSpecificKey = '${_userPersonalProfileKey}_$userId';
+    await prefs.remove(userSpecificKey);
+    print('LocalStorageService: Cleared profile for user $userId');
   }
 
   // Photo storage methods

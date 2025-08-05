@@ -230,7 +230,16 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
   }
 
   Future<void> _saveProfile() async {
-    if (!_formKey.currentState!.validate()) return;
+    print('UserProfileScreen: _saveProfile called');
+    print('UserProfileScreen: Form validation result: ${_formKey.currentState?.validate()}');
+    print('UserProfileScreen: Age controller text: "${_ageController.text}"');
+    print('UserProfileScreen: Weight controller text: "${_weightController.text}"');
+    print('UserProfileScreen: Height controller text: "${_heightController.text}"');
+    
+    if (!_formKey.currentState!.validate()) {
+      print('UserProfileScreen: Form validation failed');
+      return;
+    }
 
     setState(() {
       _isLoading = true;
@@ -265,16 +274,23 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
           );
         }
 
+        final age = int.tryParse(_ageController.text);
+        final weight = double.tryParse(_weightController.text);
+        final height = double.tryParse(_heightController.text);
+        
+        print('UserProfileScreen: Parsed values - age: $age, weight: $weight, height: $height');
+
         final profile = UserProfile(
           userId: user.uid,
-          age: int.tryParse(_ageController.text),
+          age: age,
           gender: _selectedGender,
-          weight: double.tryParse(_weightController.text),
-          height: double.tryParse(_heightController.text),
+          weight: weight,
+          height: height,
           photoPath: photoPath,
           lastUpdated: DateTime.now(),
         );
 
+        print('UserProfileScreen: Creating profile with - age: ${profile.age}, weight: ${profile.weight}, height: ${profile.height}, gender: ${profile.gender}');
         print('UserProfileScreen: Saving profile with photoPath: $photoPath');
         await LocalStorageService().saveUserPersonalProfile(profile);
         print('UserProfileScreen: Profile saved successfully');

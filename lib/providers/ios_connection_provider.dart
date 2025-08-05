@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'dart:io';
 import '../services/nexring_service.dart';
 import '../services/binding_service.dart';
+import '../services/health_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:provider/provider.dart';
 import 'health_provider.dart';
@@ -44,6 +45,9 @@ class IOSConnectionProvider extends ChangeNotifier {
   // Heart rate event cache
   Map<String, dynamic>? _lastHeartRateEvent;
 
+  // Workout data event cache
+  Map<String, dynamic>? _lastWorkoutDataEvent;
+
   // Charging state cache
   bool? _lastChargingState;
 
@@ -77,11 +81,16 @@ class IOSConnectionProvider extends ChangeNotifier {
   // Heart rate event getter
   Map<String, dynamic>? get lastHeartRateEvent => _lastHeartRateEvent;
 
+  // Workout data event getter
+  Map<String, dynamic>? get lastWorkoutDataEvent => _lastWorkoutDataEvent;
+
   // Charging state getter
   bool? get lastChargingState => _lastChargingState;
 
   IOSConnectionProvider() {
     if (Platform.isIOS) {
+      // Set up listeners immediately to avoid timing issues
+      _listenToEvents();
       _initialize();
     }
   }
@@ -95,8 +104,6 @@ class IOSConnectionProvider extends ChangeNotifier {
       _isInitialized = success;
 
       if (success) {
-        _listenToEvents();
-
         // Check for existing binding first (fast check)
         await checkExistingBinding();
 
@@ -227,6 +234,9 @@ class IOSConnectionProvider extends ChangeNotifier {
         getDeviceInfo();
         getBatteryInfo();
         startBatteryMonitoring();
+
+        // Trigger app launch workflow when device is ready (equivalent to onBleReady)
+        _triggerAppLaunchWorkflow();
       }
 
       // If disconnected, clear connection info and attempt reconnection if bound
@@ -347,6 +357,19 @@ class IOSConnectionProvider extends ChangeNotifier {
           'IOSConnectionProvider: Heart rate event received: ${event['heartRate']} BPM',
         );
         notifyListeners(); // Notify UI that heart rate data is available
+      } else if (event['type'] == 'workoutData') {
+        print(
+          'IOSConnectionProvider: Received workout data event with ${event['entries']?.length ?? 0} entries',
+        );
+        _lastWorkoutDataEvent = {
+          'statistics': event['statistics'] as Map?,
+          'entries': event['entries'] as List?,
+          'timestamp': event['timestamp'] as num?,
+        };
+        print(
+          'IOSConnectionProvider: Workout data event received with ${event['entries']?.length ?? 0} entries',
+        );
+        notifyListeners(); // Notify UI that workout data is available
       } else if (event['type'] == 'disconnected') {
         print('IOSConnectionProvider: Received disconnect event');
         _isConnected = false;
@@ -716,6 +739,10 @@ class IOSConnectionProvider extends ChangeNotifier {
     _lastHeartRateEvent = null;
   }
 
+  void clearLastWorkoutDataEvent() {
+    _lastWorkoutDataEvent = null;
+  }
+
   /// Clear the last charging state after it's been processed
   void clearLastChargingState() {
     _lastChargingState = null;
@@ -802,6 +829,29 @@ class IOSConnectionProvider extends ChangeNotifier {
       }
     } catch (e) {
       print('IOSConnectionProvider: Error checking existing connection: $e');
+    }
+  }
+
+  /// Trigger app launch workflow when device is ready
+  void _triggerAppLaunchWorkflow() async {
+    try {
+      print('IOSConnectionProvider: 🔄 Triggering app launch workflow...');
+
+      // Create health service instance
+      final healthService = HealthService();
+
+      // Perform the complete workflow
+      final success = await healthService.performAppLaunchWorkflow();
+
+      if (success) {
+        print(
+          'IOSConnectionProvider: ✅ App launch workflow completed successfully',
+        );
+      } else {
+        print('IOSConnectionProvider: ❌ App launch workflow failed');
+      }
+    } catch (e) {
+      print('IOSConnectionProvider: Error in app launch workflow: $e');
     }
   }
 
@@ -945,6 +995,46 @@ class IOSConnectionProvider extends ChangeNotifier {
         await attemptReconnectToBoundDevice();
       }
     });
+  }
+
+  /// Get health measurement duration from device
+  Future<int?> getHealthMeasurementDuration() async {
+    if (!_isInitialized || !isConnected) {
+      print(
+        'IOSConnectionProvider: Cannot get measurement duration - not connected',
+      );
+      return null;
+    }
+
+    try {
+      final duration = await _nexRingService.getHealthMeasurementDuration();
+      print('IOSConnectionProvider: Retrieved measurement duration: $duration');
+      return duration;
+    } catch (e) {
+      print('IOSConnectionProvider: Error getting measurement duration: $e');
+      return null;
+    }
+  }
+
+  /// Set health measurement duration on device
+  Future<bool> setHealthMeasurementDuration(int durationSeconds) async {
+    if (!_isInitialized || !isConnected) {
+      print(
+        'IOSConnectionProvider: Cannot set measurement duration - not connected',
+      );
+      return false;
+    }
+
+    try {
+      final success = await _nexRingService.setHealthMeasurementDuration(
+        durationSeconds,
+      );
+      print('IOSConnectionProvider: Set measurement duration result: $success');
+      return success;
+    } catch (e) {
+      print('IOSConnectionProvider: Error setting measurement duration: $e');
+      return false;
+    }
   }
 
   @override
