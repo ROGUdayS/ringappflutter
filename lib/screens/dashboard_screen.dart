@@ -7,6 +7,7 @@ import '../providers/bluetooth_provider.dart';
 import '../providers/ios_connection_provider.dart';
 import '../providers/health_provider.dart';
 import '../services/health_service.dart';
+import '../services/workout_service.dart';
 
 import 'auth_screen.dart';
 import 'connect_modal.dart';
@@ -1428,43 +1429,72 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget _buildClearDataItem() {
     return Consumer<HealthProvider>(
       builder: (context, healthProvider, child) {
-        final hasData =
+        // Check for health data
+        final hasHealthData =
             healthProvider.temperatureHistory.isNotEmpty ||
             healthProvider.spo2History.isNotEmpty ||
             healthProvider.heartRateHistory.isNotEmpty;
 
-        return ListTile(
-          leading: Icon(
-            Icons.delete_forever,
-            color: hasData ? Colors.red : Colors.grey,
-          ),
-          title: Text(
-            'Clear Data',
-            style: TextStyle(
-              color: hasData ? Colors.white : Colors.grey,
-              fontSize: 16,
-            ),
-          ),
-          subtitle: hasData
-              ? const Text(
-                  'Tap to delete all health data',
-                  style: TextStyle(color: Colors.red, fontSize: 12),
-                )
-              : const Text(
-                  'No data to clear',
-                  style: TextStyle(color: Colors.grey, fontSize: 12),
+        return FutureBuilder<bool>(
+          future: _checkForWorkoutData(context),
+          builder: (context, snapshot) {
+            final hasWorkoutData = snapshot.data ?? false;
+            final hasData = hasHealthData || hasWorkoutData;
+
+            return ListTile(
+              leading: Icon(
+                Icons.delete_forever,
+                color: hasData ? Colors.red : Colors.grey,
+              ),
+              title: Text(
+                'Clear Data',
+                style: TextStyle(
+                  color: hasData ? Colors.white : Colors.grey,
+                  fontSize: 16,
                 ),
-          trailing: hasData
-              ? const Icon(Icons.arrow_forward_ios, color: Colors.red, size: 16)
-              : const Icon(
-                  Icons.arrow_forward_ios,
-                  color: Colors.grey,
-                  size: 16,
-                ),
-          onTap: hasData ? () => _showClearDataDialog() : null,
+              ),
+              subtitle: hasData
+                  ? const Text(
+                      'Tap to delete all health and workout data',
+                      style: TextStyle(color: Colors.red, fontSize: 12),
+                    )
+                  : const Text(
+                      'No data to clear',
+                      style: TextStyle(color: Colors.grey, fontSize: 12),
+                    ),
+              trailing: hasData
+                  ? const Icon(
+                      Icons.arrow_forward_ios,
+                      color: Colors.red,
+                      size: 16,
+                    )
+                  : const Icon(
+                      Icons.arrow_forward_ios,
+                      color: Colors.grey,
+                      size: 16,
+                    ),
+              onTap: hasData ? () => _showClearDataDialog() : null,
+            );
+          },
         );
       },
     );
+  }
+
+  Future<bool> _checkForWorkoutData(BuildContext context) async {
+    try {
+      final authProvider = context.read<AuthProvider>();
+      final userId = authProvider.currentUserId;
+      if (userId != null) {
+        final workoutService = WorkoutService();
+        final workoutHistory = await workoutService.getWorkoutHistory(userId);
+        return workoutHistory.isNotEmpty;
+      }
+      return false;
+    } catch (e) {
+      print('DashboardScreen: Error checking workout data: $e');
+      return false;
+    }
   }
 
   Widget _buildSignOutButton() {

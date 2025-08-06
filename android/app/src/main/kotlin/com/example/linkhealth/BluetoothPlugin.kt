@@ -90,13 +90,20 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
     // Auto-reconnection properties
     private var isAutoReconnecting = false
     private var autoReconnectAttempts = 0
-    private val maxReconnectAttempts = 5
-    private var reconnectDelay = 2000L // Start with 2 seconds
+    private val maxReconnectAttempts = 10 // Increased from 5 to 10 for better reliability
+    private var reconnectDelay = 1000L // Reduced from 2000L to 1000L for faster reconnection
     private var reconnectHandler: Handler? = null
     private var reconnectRunnable: Runnable? = null
+    private var reconnectionCallback: ((Boolean) -> Unit)? = null
     private var lastConnectedDevice: String? = null
     private var retrieveDataInProgress = false
     private var hasRepliedToSync = false
+    
+    // Improved reconnection tracking
+    private var lastDisconnectionTime: Long = 0
+    private var isConnectionStable = false
+    private var connectionStabilityTimer: Handler? = null
+    private var connectionStabilityRunnable: Runnable? = null
     
     // Sync operation lock to prevent multiple simultaneous syncs
     private var isSyncOperationInProgress = false
@@ -490,14 +497,12 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
         }
 
         if (isScanning) {
-            println("BluetoothPlugin: Already scanning")
             result.success(true)
             return
         }
 
         try {
             isScanning = true
-            println("BluetoothPlugin: Starting real device scan with extended timeout")
             
             // Configure scan settings for better device discovery
             val scanSettings = ScanSettings.Builder()
@@ -505,14 +510,13 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                 .setReportDelay(0) // Report immediately
                 .build()
 
-            // Start scanning
+            // Start scanning without filters to catch all devices
             bluetoothLeScanner?.startScan(null, scanSettings, scanCallback)
             
             // Set up extended scan timeout (60 seconds instead of default)
             scanTimeoutHandler = Handler(Looper.getMainLooper())
             scanTimeoutRunnable = Runnable {
                 if (isScanning) {
-                    println("BluetoothPlugin: Scan timeout reached, but keeping scan active for better device discovery")
                     // Don't stop scanning automatically - let user control it
                 }
             }
@@ -532,12 +536,25 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             val rssi = result.rssi
             val scanRecord = result.scanRecord
             
-            // Use NexRing SDK to filter devices - only show devices that match the advertisement data
+            
+            // Check if this is our target device for reconnection first
+            if (isAutoReconnecting && lastConnectedDevice == device.address) {
+                handleDeviceInRange(device.address)
+            }
+            
+            // Use NexRing SDK to filter devices - but be more lenient
             if (scanRecord != null) {
                 val bytes = scanRecord.bytes
-                if (bytes.matchFromAdvertisementData()) {
+                
+                // Try to match with NexRing advertisement data
+                val isNexRingDevice = try {
+                    bytes.matchFromAdvertisementData()
+                } catch (e: Exception) {
+                    false
+                }
+                
+                if (isNexRingDevice) {
                     val address = device.address
-
                     
                     try {
                         // Parse device information using NexRing SDK
@@ -556,7 +573,6 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                                 "generation" to deviceInfo.generation
                             )
                             
-                            // Send only NexRing devices
                             scanEventSink?.success(listOf(deviceMap))
                         }
                     } catch (e: Exception) {
@@ -571,12 +587,45 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                             scanEventSink?.success(listOf(deviceMap))
                         }
                     }
+                } else {
+                    // If not a NexRing device, check if it might be our target device by name or address
+                    val deviceName = device.name ?: ""
+                    val deviceAddress = device.address
+                    
+                    // Check if this could be our target device (by name pattern or address)
+                    val lastDevice = lastConnectedDevice // Store in local variable for smart cast
+                    if (deviceName.contains("SR") || deviceName.contains("Ring") || 
+                        deviceAddress == lastDevice ||
+                        (lastDevice != null && lastDevice.length >= 8 && deviceAddress.startsWith(lastDevice.substring(0, 8)))) {
+                        
+                        mainHandler.post {
+                            val deviceMap = mapOf(
+                                "id" to device.address,
+                                "name" to deviceName,
+                                "rssi" to rssi,
+                                "isConnectable" to true
+                            )
+                            scanEventSink?.success(listOf(deviceMap))
+                        }
+                                    }
+                }
+            } else {
+                // Even with null scan record, check if this might be our target device
+                if (device.address == lastConnectedDevice) {
+                    mainHandler.post {
+                        val deviceMap = mapOf(
+                            "id" to device.address,
+                            "name" to (device.name ?: "Unknown Device"),
+                            "rssi" to rssi,
+                            "isConnectable" to true
+                        )
+                        scanEventSink?.success(listOf(deviceMap))
+                    }
                 }
             }
         }
 
         override fun onScanFailed(errorCode: Int) {
-            println("BluetoothPlugin: Scan failed with error code: $errorCode")
             mainHandler.post {
                 isScanning = false
             }
@@ -585,7 +634,6 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
 
     private fun stopScan(result: Result) {
         try {
-            println("BluetoothPlugin: Stopping scan")
             bluetoothLeScanner?.stopScan(scanCallback)
             isScanning = false
             
@@ -598,7 +646,6 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             
             result.success(true)
         } catch (e: Exception) {
-            println("BluetoothPlugin: Error stopping scan: ${e.message}")
             result.error("STOP_SCAN_ERROR", "Failed to stop scan", e.message)
         }
     }
@@ -677,35 +724,68 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                             sendConnectionState("disconnected")
                             connectedDevice = null
                             disconnectGatt()
+                            
+                            // Call reconnection callback with failure
+                            reconnectionCallback?.let { callback ->
+                                callback(false)
+                                reconnectionCallback = null
+                            }
                         }
                         status != BluetoothGatt.GATT_SUCCESS -> {
                             println("BluetoothPlugin: Connection failed with status: $status")
                             sendConnectionState("disconnected")
                             connectedDevice = null
                             disconnectGatt()
+                            
+                            // Call reconnection callback with failure
+                            reconnectionCallback?.let { callback ->
+                                callback(false)
+                                reconnectionCallback = null
+                            }
                         }
                         newState == BluetoothProfile.STATE_CONNECTED -> {
                             println("BluetoothPlugin: Connected to GATT server")
                             connectedDevice = gatt.device.address
                             
+                            // Reset last sent connection state for new connection
+                            lastSentConnectionState = null
+                            
                             // Stop auto-reconnection if it was active
                             if (isAutoReconnecting) {
-                                println("BluetoothPlugin: Connection successful, stopping auto-reconnection")
                                 stopAutoReconnection()
                             }
+                            
+                            // Start connection stability timer
+                            startConnectionStabilityTimer()
                             
                             // Don't send connected state immediately, wait for service discovery
                             println("BluetoothPlugin: Requesting MTU negotiation before service discovery...")
                             
-                            // Start service discovery after a short delay
+                            // Start service discovery after a shorter delay for faster setup
                             Handler(Looper.getMainLooper()).postDelayed({
                                 if (bluetoothGatt != null && connectedDevice != null) {
                                     println("BluetoothPlugin: Starting service discovery...")
                                     gatt.discoverServices()
+                                    
+                                    // Set a timeout for service discovery
+                                    Handler(Looper.getMainLooper()).postDelayed({
+                                        if (reconnectionCallback != null) {
+                                            reconnectionCallback?.let { callback ->
+                                                callback(false)
+                                                reconnectionCallback = null
+                                            }
+                                        }
+                                    }, 10000) // 10 second timeout for service discovery
                                 } else {
                                     println("BluetoothPlugin: GATT or connectedDevice is null, skipping service discovery")
+                                    
+                                    // Call reconnection callback with failure
+                                    reconnectionCallback?.let { callback ->
+                                        callback(false)
+                                        reconnectionCallback = null
+                                    }
                                 }
-                            }, 1000) // 1 second delay before service discovery
+                            }, 500) // Reduced from 1000ms to 500ms for faster setup
                         }
                         newState == BluetoothProfile.STATE_DISCONNECTED -> {
                             println("BluetoothPlugin: Disconnected from GATT server")
@@ -713,17 +793,30 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                             // Store the last connected device for reconnection
                             if (connectedDevice != null) {
                                 lastConnectedDevice = connectedDevice
-                                println("BluetoothPlugin: Stored device for reconnection: $lastConnectedDevice")
+                                lastDisconnectionTime = System.currentTimeMillis()
                             }
+                            
+                            // Reset connection stability
+                            isConnectionStable = false
+                            stopConnectionStabilityTimer()
+                            
+                            // Reset last sent connection state for disconnection
+                            lastSentConnectionState = null
                             
                             sendConnectionState("disconnected")
                             connectedDevice = null
                             disconnectGatt()
                             
-                            // Start auto-reconnection
+                            // Call reconnection callback with failure if this was a reconnection attempt
+                            reconnectionCallback?.let { callback ->
+                                callback(false)
+                                reconnectionCallback = null
+                            }
+                            
+                            // Start auto-reconnection immediately for faster response
                             mainHandler.postDelayed({
                                 startAutoReconnection()
-                            }, 1000) // Wait 1 second before starting reconnection
+                            }, 500) // Reduced from 1000ms to 500ms for faster reconnection
                         }
                         newState == BluetoothProfile.STATE_CONNECTING -> {
                             println("BluetoothPlugin: Connecting to GATT server")
@@ -778,6 +871,12 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                             if (characteristic.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0) properties.add("INDICATE")
                             Log.d("BLE", "    Properties: ${properties.joinToString(", ")}")
                         }
+                    }
+                    
+                    // Call reconnection callback if this was a reconnection attempt
+                    reconnectionCallback?.let { callback ->
+                        callback(true)
+                        reconnectionCallback = null
                     }
                     
                     // Check if we have the expected NexRing service and characteristic
@@ -964,6 +1063,9 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
     }
 
     private fun disconnectGatt() {
+        // Stop connection stability timer
+        stopConnectionStabilityTimer()
+        
         // unregister from the SDK
         try {
             // Only try to unregister if the SDK is initialized and service is registered
@@ -982,8 +1084,12 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
         }
       
         bluetoothGatt?.let {
-            it.disconnect()
-            it.close()
+            try {
+                it.disconnect()
+                it.close()
+            } catch (e: Exception) {
+                println("BluetoothPlugin: Error during GATT cleanup: ${e.message}")
+            }
         }
         bluetoothGatt = null
     }
@@ -1028,7 +1134,15 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
         }
     }
 
+    private var lastSentConnectionState: String? = null
+    
     private fun sendConnectionState(state: String) {
+        // Prevent duplicate connection states
+        if (lastSentConnectionState == state) {
+            return
+        }
+        
+        lastSentConnectionState = state
         mainHandler.post {
             if (state == "ready_to_connect") {
                 // Send structured event for custom states
@@ -1612,17 +1726,13 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
     }
     
     private fun attemptReconnectToBoundDevice(call: MethodCall, result: Result) {
-        println("BluetoothPlugin: attemptReconnectToBoundDevice called")
         try {
             val deviceId = call.argument<String>("deviceId")
             if (deviceId == null) {
-                println("BluetoothPlugin: No device ID provided for reconnection")
                 result.success(false)
                 return
             }
 
-            println("BluetoothPlugin: Attempting to reconnect to bound device: $deviceId")
-            
             // Set the connected device ID
             connectedDevice = deviceId
             
@@ -1642,11 +1752,9 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                 return
             }
 
-            println("BluetoothPlugin: GATT connection initiated for reconnection")
             result.success(true)
             
         } catch (e: Exception) {
-            println("BluetoothPlugin: Error in attemptReconnectToBoundDevice: ${e.message}")
             e.printStackTrace()
             result.success(false)
         }
@@ -4000,24 +4108,61 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
         }
     }
     
+    // MARK: - Connection Stability Timer Methods
+    
+    private fun startConnectionStabilityTimer() {
+        stopConnectionStabilityTimer() // Clear any existing timer
+        
+        connectionStabilityTimer = Handler(Looper.getMainLooper())
+        connectionStabilityRunnable = object : Runnable {
+            override fun run() {
+                isConnectionStable = true
+                println("BluetoothPlugin: Connection marked as stable")
+            }
+        }
+        
+        // Mark connection as stable after 3 seconds of no disconnections
+        connectionStabilityTimer?.postDelayed(connectionStabilityRunnable!!, 3000)
+    }
+    
+    private fun stopConnectionStabilityTimer() {
+        connectionStabilityTimer?.removeCallbacks(connectionStabilityRunnable!!)
+        connectionStabilityTimer = null
+        connectionStabilityRunnable = null
+    }
+    
     // MARK: - Auto-Reconnection Methods
     
     private fun startAutoReconnection() {
         if (isAutoReconnecting) {
-            println("BluetoothPlugin: Auto-reconnection already in progress")
+            return
+        }
+        
+        // Don't start reconnection if we're already connected and stable
+        if (connectedDevice != null && isConnectionStable) {
             return
         }
         
         val deviceToReconnect = lastConnectedDevice ?: connectedDevice
         if (deviceToReconnect == null) {
-            println("BluetoothPlugin: No device to reconnect to")
             return
         }
         
-        println("BluetoothPlugin: Starting auto-reconnection to device: $deviceToReconnect")
+        // Check if enough time has passed since last disconnection to avoid rapid reconnection loops
+        val timeSinceDisconnection = System.currentTimeMillis() - lastDisconnectionTime
+        if (timeSinceDisconnection < 1000) { // Wait at least 1 second
+            mainHandler.postDelayed({
+                startAutoReconnection()
+            }, 1000 - timeSinceDisconnection)
+            return
+        }
+        
         isAutoReconnecting = true
         autoReconnectAttempts = 0
-        reconnectDelay = 2000L // Reset delay
+        reconnectDelay = 1000L // Reset delay
+        
+        // Notify Flutter that native reconnection is starting
+        notifyFlutterReconnectionInProgress()
         
         reconnectHandler = Handler(Looper.getMainLooper())
         reconnectRunnable = object : Runnable {
@@ -4026,44 +4171,81 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             }
         }
         
-        // Start first reconnection attempt
-        reconnectHandler?.postDelayed(reconnectRunnable!!, reconnectDelay)
+        // Start first reconnection attempt immediately
+        reconnectHandler?.post(reconnectRunnable!!)
+    }
+    
+    private fun startScanForReconnection(targetDevice: String) {
+        if (!isAutoReconnecting) {
+            return
+        }
+        
+        try {
+            // Start a quick scan to find the device
+            bluetoothLeScanner?.startScan(scanCallback)
+            isScanning = true
+            
+            // Stop scan after 5 seconds and attempt direct connection
+            // This gives more time for the device to be found while still being fast
+            mainHandler.postDelayed({
+                if (isAutoReconnecting) {
+                    bluetoothLeScanner?.stopScan(scanCallback)
+                    isScanning = false
+                    
+                    // Attempt direct connection regardless of scan results
+                    attemptReconnection(targetDevice)
+                }
+            }, 5000) // Increased from 3000ms to 5000ms for better device discovery
+        } catch (e: Exception) {
+            // Fall back to direct connection attempt
+            attemptReconnection(targetDevice)
+        }
+    }
+    
+    private fun notifyFlutterReconnectionInProgress() {
+        // Send a custom event to Flutter to indicate native reconnection is in progress
+        mainHandler.post {
+            val event = mapOf(
+                "type" to "reconnectionStatus",
+                "status" to "in_progress",
+                "deviceId" to (lastConnectedDevice ?: "")
+            )
+            connectionEventSink?.success(event)
+        }
     }
     
     private fun attemptReconnection(deviceAddress: String) {
         if (!isAutoReconnecting) {
-            println("BluetoothPlugin: Auto-reconnection stopped")
+            return
+        }
+        
+        // Don't attempt reconnection if we're already connected and stable
+        if (connectedDevice != null && isConnectionStable) {
+            stopAutoReconnection()
             return
         }
         
         autoReconnectAttempts++
-        println("BluetoothPlugin: Reconnection attempt $autoReconnectAttempts/$maxReconnectAttempts")
         
-        // Check if we've exceeded max attempts
-        if (autoReconnectAttempts > maxReconnectAttempts) {
-            println("BluetoothPlugin: Max reconnection attempts reached, stopping auto-reconnection")
-            stopAutoReconnection()
-            sendConnectionState("reconnection_failed")
+        // Check if Bluetooth adapter is available and enabled
+        if (bluetoothAdapter == null || !bluetoothAdapter!!.isEnabled) {
+            reconnectHandler?.postDelayed(reconnectRunnable!!, 15000)
             return
         }
         
         // Attempt to connect
         connectToDevice(deviceAddress) { success ->
             if (success) {
-                println("BluetoothPlugin: Reconnection successful!")
                 stopAutoReconnection()
-                sendConnectionState("reconnected")
+                // Don't send reconnected state here - it will be sent by the main GATT callback
             } else {
-                println("BluetoothPlugin: Reconnection attempt failed")
-                // Schedule next attempt with exponential backoff
-                reconnectDelay = (reconnectDelay * 1.5).toLong().coerceAtMost(30000L) // Max 30 seconds
-                reconnectHandler?.postDelayed(reconnectRunnable!!, reconnectDelay)
+                // Simple retry every 15 seconds
+                reconnectHandler?.postDelayed(reconnectRunnable!!, 15000)
             }
         }
     }
     
     private fun stopAutoReconnection() {
-        println("BluetoothPlugin: Stopping auto-reconnection")
         isAutoReconnecting = false
         autoReconnectAttempts = 0
         reconnectHandler?.removeCallbacks(reconnectRunnable!!)
@@ -4071,8 +4253,16 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
         reconnectRunnable = null
     }
     
+    private fun isRapidDisconnectionCycle(): Boolean {
+        val timeSinceDisconnection = System.currentTimeMillis() - lastDisconnectionTime
+        return timeSinceDisconnection < 5000 // If disconnection happened less than 5 seconds ago
+    }
+    
     private fun connectToDevice(deviceAddress: String, callback: (Boolean) -> Unit) {
         println("BluetoothPlugin: Attempting to connect to device: $deviceAddress")
+        
+        // Store the callback for reconnection
+        reconnectionCallback = callback
         
         // Get the Bluetooth device
         val device = bluetoothAdapter?.getRemoteDevice(deviceAddress)
@@ -4082,24 +4272,28 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             return
         }
         
-        // Connect to the device
-        bluetoothGatt = device.connectGatt(context, false, object : BluetoothGattCallback() {
-            override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
-                println("BluetoothPlugin: Reconnection state change - status: $status, newState: $newState")
-                
-                when (newState) {
-                    BluetoothProfile.STATE_CONNECTED -> {
-                        println("BluetoothPlugin: Reconnection successful")
-                        connectedDevice = deviceAddress
-                        callback(true)
-                    }
-                    BluetoothProfile.STATE_DISCONNECTED -> {
-                        println("BluetoothPlugin: Reconnection failed")
-                        callback(false)
-                    }
-                }
+        // Clean up any existing GATT connection first
+        bluetoothGatt?.let {
+            try {
+                it.disconnect()
+                it.close()
+            } catch (e: Exception) {
+                println("BluetoothPlugin: Error cleaning up existing GATT: ${e.message}")
             }
-        })
+        }
+        bluetoothGatt = null
+        
+        // Connect to the device with autoConnect = false for faster connection
+        try {
+            bluetoothGatt = device.connectGatt(context, false, gattCallback)
+            
+            if (bluetoothGatt == null) {
+                println("BluetoothPlugin: Failed to create GATT connection")
+                callback(false)
+            }
+        } catch (e: Exception) {
+            callback(false)
+        }
     }
     
     private fun setAutoReconnection(call: MethodCall, result: Result) {
@@ -4107,7 +4301,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             val args = call.arguments as? Map<String, Any>
             val enabled = args?.get("enabled") as? Boolean ?: false
             
-            println("BluetoothPlugin: Setting auto-reconnection to: $enabled")
+
             
             if (enabled) {
                 // Auto-reconnection is enabled by default, just confirm
@@ -4118,8 +4312,18 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                 result.success(true)
             }
         } catch (e: Exception) {
-            println("BluetoothPlugin: Error setting auto-reconnection: ${e.message}")
             result.error("AUTO_RECONNECTION_ERROR", "Failed to set auto-reconnection", e.message)
+        }
+    }
+    
+    private fun handleDeviceInRange(deviceAddress: String) {
+        // If we're trying to reconnect and the device comes back in range, prioritize it
+        if (isAutoReconnecting && lastConnectedDevice == deviceAddress) {
+            // Stop current reconnection and start fresh
+            stopAutoReconnection()
+            mainHandler.postDelayed({
+                startAutoReconnection()
+            }, 100) // Very short delay to prioritize this device
         }
     }
     

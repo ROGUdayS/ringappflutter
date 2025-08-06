@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import '../services/health_service.dart';
 import '../services/local_storage_service.dart';
 import '../models/health_data.dart';
+import '../services/nexring_service.dart';
+import '../services/workout_service.dart';
 import 'ios_connection_provider.dart';
 
 class HealthProvider extends ChangeNotifier {
@@ -702,6 +704,29 @@ class HealthProvider extends ChangeNotifier {
       _isMeasuringTemperature = false;
       _isMeasuringSpO2 = false;
       print('HealthProvider: Reset measurement states');
+
+      // Clear device data from iOS device
+      try {
+        final nexRingService = NexRingService();
+        final deviceDataCleared = await nexRingService.clearDeviceData();
+        if (deviceDataCleared) {
+          print('HealthProvider: ✅ Device data cleared successfully');
+        } else {
+          print('HealthProvider: ⚠️ Failed to clear device data');
+        }
+      } catch (e) {
+        print('HealthProvider: Error clearing device data: $e');
+      }
+
+      // Clear workout data
+      try {
+        final workoutService = WorkoutService();
+        await workoutService.clearWorkoutHistory(_currentUserId!);
+        await workoutService.clearActiveWorkout(_currentUserId!);
+        print('HealthProvider: ✅ Workout data cleared successfully');
+      } catch (e) {
+        print('HealthProvider: Error clearing workout data: $e');
+      }
 
       // Notify listeners to update UI
       notifyListeners();

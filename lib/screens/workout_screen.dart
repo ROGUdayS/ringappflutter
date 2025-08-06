@@ -36,7 +36,7 @@ class _WorkoutScreenState extends State<WorkoutScreen>
   String _workoutStatus = 'Ready to start workout';
 
   // Workout parameters
-  int _duration = 5; // Default 5 minutes
+  int _duration = 15; // Default 5 minutes
   int _interval = 30; // Default 30 seconds
   String _selectedActivity = 'running'; // Default activity
   int _intensity = 1; // Default moderate intensity
@@ -45,6 +45,9 @@ class _WorkoutScreenState extends State<WorkoutScreen>
   List<WorkoutHistory> _workoutHistory = [];
   UserProfile? _userProfile;
   bool _hasProfileWarning = false;
+
+  // Connection state throttling
+  bool _hasTriggeredWorkoutSync = false;
 
   // Supported workout types with their calorie calculation methods
   final Map<String, Map<String, dynamic>> _supportedWorkouts = {
@@ -188,21 +191,31 @@ class _WorkoutScreenState extends State<WorkoutScreen>
       context,
       listen: false,
     );
-    print(
-      'WorkoutScreen: Bluetooth connection state changed - isConnected: ${bluetoothProvider.isConnected}, deviceId: ${bluetoothProvider.connectedDeviceId}',
-    );
 
     if (bluetoothProvider.isConnected) {
       _currentDeviceId = bluetoothProvider.connectedDeviceId;
       setState(() {
         _workoutStatus = 'Ready to start workout';
       });
-      print('WorkoutScreen: Device connected, triggering pending workout sync');
-      _syncPendingWorkouts();
+      
+      // Only trigger workout sync if we haven't already triggered it recently
+      if (!_hasTriggeredWorkoutSync) {
+        _hasTriggeredWorkoutSync = true;
+        _syncPendingWorkouts();
+        
+        // Reset the flag after 5 seconds to allow future triggers
+        Future.delayed(const Duration(seconds: 5), () {
+          if (mounted) {
+            _hasTriggeredWorkoutSync = false;
+          }
+        });
+      }
     } else {
       setState(() {
         _workoutStatus = 'No device connected';
       });
+      // Reset the flag when disconnected
+      _hasTriggeredWorkoutSync = false;
     }
   }
 
@@ -212,33 +225,37 @@ class _WorkoutScreenState extends State<WorkoutScreen>
         context,
         listen: false,
       );
-      print(
-        'WorkoutScreen: iOS connection state changed - isConnected: ${iosProvider.isConnected}, deviceId: ${iosProvider.connectedDeviceId}',
-      );
 
       if (iosProvider.isConnected) {
         _currentDeviceId = iosProvider.connectedDeviceId;
-        print('WorkoutScreen: Setting status to "Ready to start workout"');
         // Direct setState call for immediate update
         if (mounted) {
           setState(() {
             _workoutStatus = 'Ready to start workout';
           });
-          print('WorkoutScreen: Status updated to "Ready to start workout"');
         }
-        print(
-          'WorkoutScreen: iOS device connected, triggering pending workout sync',
-        );
-        _syncPendingWorkouts();
+        
+        // Only trigger workout sync if we haven't already triggered it recently
+        if (!_hasTriggeredWorkoutSync) {
+          _hasTriggeredWorkoutSync = true;
+          _syncPendingWorkouts();
+          
+          // Reset the flag after 5 seconds to allow future triggers
+          Future.delayed(const Duration(seconds: 5), () {
+            if (mounted) {
+              _hasTriggeredWorkoutSync = false;
+            }
+          });
+        }
       } else {
-        print('WorkoutScreen: Setting status to "No device connected"');
         // Direct setState call for immediate update
         if (mounted) {
           setState(() {
             _workoutStatus = 'No device connected';
           });
-          print('WorkoutScreen: Status updated to "No device connected"');
         }
+        // Reset the flag when disconnected
+        _hasTriggeredWorkoutSync = false;
       }
     }
   }
@@ -315,6 +332,21 @@ class _WorkoutScreenState extends State<WorkoutScreen>
     }
   }
 
+  /// Calculate interval based on intensity level
+  /// Higher intensity = more frequent heart rate readings
+  int _calculateIntervalFromIntensity() {
+    switch (_intensity) {
+      case 0: // Easy - less frequent readings
+        return 60; // 60 seconds
+      case 1: // Moderate - standard frequency
+        return 30; // 30 seconds
+      case 2: // Hard - more frequent readings
+        return 15; // 15 seconds
+      default:
+        return 30; // Default to moderate
+    }
+  }
+
   void _processWorkoutDataFromDevice(Map? statistics, List entries) {
     print('WorkoutScreen: Processing workout data from device');
 
@@ -327,20 +359,31 @@ class _WorkoutScreenState extends State<WorkoutScreen>
         return;
       }
 
-      // Calculate total steps and average heart rate from entries
+      // Calculate total steps and heart rate data from entries
       int totalSteps = 0;
       int totalHeartRate = 0;
       int heartRateCount = 0;
+      int maxHeartRate = 0;
+      int minHeartRate = 999;
+      List<Map<String, dynamic>> heartRateData = [];
 
       for (final entry in entries) {
         if (entry is Map) {
           final steps = entry['steps'] as int? ?? 0;
           final heartRate = entry['hr'] as int? ?? 0;
+          final timestamp = entry['timestamp'] as int? ?? 0;
 
           totalSteps += steps;
           if (heartRate > 0) {
             totalHeartRate += heartRate;
             heartRateCount++;
+
+            // Track min/max heart rate
+            if (heartRate > maxHeartRate) maxHeartRate = heartRate;
+            if (heartRate < minHeartRate) minHeartRate = heartRate;
+
+            // Store individual heart rate reading
+            heartRateData.add({'timestamp': timestamp, 'heartRate': heartRate});
           }
         }
       }
@@ -348,6 +391,14 @@ class _WorkoutScreenState extends State<WorkoutScreen>
       final averageHeartRate = heartRateCount > 0
           ? totalHeartRate / heartRateCount
           : 0;
+
+      // Use calculated min/max or fallback to average
+      final finalMaxHeartRate = maxHeartRate > 0
+          ? maxHeartRate.toDouble()
+          : averageHeartRate.toDouble();
+      final finalMinHeartRate = minHeartRate < 999
+          ? minHeartRate.toDouble()
+          : averageHeartRate.toDouble();
 
       // Get device ID from current connection
       String deviceId;
@@ -384,12 +435,13 @@ class _WorkoutScreenState extends State<WorkoutScreen>
         durationMinutes: _duration,
         totalSteps: totalSteps,
         averageHeartRate: averageHeartRate.toDouble(),
-        maxHeartRate: averageHeartRate.toDouble(), // Use average as max for now
-        minHeartRate: averageHeartRate.toDouble(), // Use average as min for now
+        maxHeartRate: finalMaxHeartRate,
+        minHeartRate: finalMinHeartRate,
         distance: distance,
         calories: calories,
         intensity: _intensity,
         rawData: {'statistics': statistics, 'entries': entries},
+        heartRateData: heartRateData.isNotEmpty ? heartRateData : null,
         createdAt: DateTime.now(),
       );
 
@@ -397,7 +449,7 @@ class _WorkoutScreenState extends State<WorkoutScreen>
       _workoutService.saveWorkoutHistory(workoutEntry);
 
       print(
-        'WorkoutScreen: Saved workout data - Steps: $totalSteps, Avg HR: ${averageHeartRate.round()}, Calories: ${workoutEntry.calories}',
+        'WorkoutScreen: Saved workout data - Steps: $totalSteps, Avg HR: ${averageHeartRate.round()}, Max HR: $maxHeartRate, Min HR: $minHeartRate, HR Entries: ${heartRateData.length}, Calories: ${workoutEntry.calories}',
       );
 
       // Refresh the workout history display
@@ -761,8 +813,10 @@ class _WorkoutScreenState extends State<WorkoutScreen>
         _workoutStatus = 'Starting workout mode...';
       });
 
+      // Calculate interval based on intensity level
+      final calculatedInterval = _calculateIntervalFromIntensity();
       print(
-        'WorkoutScreen: Calling startWorkoutMode with interval=$_interval, duration=$_duration, activity=$_selectedActivity',
+        'WorkoutScreen: Calling startWorkoutMode with calculated interval=$calculatedInterval (intensity=$_intensity), duration=$_duration, activity=$_selectedActivity',
       );
 
       // Determine if this is a running/walking workout for the SDK
@@ -771,7 +825,7 @@ class _WorkoutScreenState extends State<WorkoutScreen>
 
       final success = await _nexRingService
           .startWorkoutMode(
-            interval: _interval,
+            interval: calculatedInterval,
             duration: _duration,
             isRunning: isRunning,
           )
@@ -809,7 +863,7 @@ class _WorkoutScreenState extends State<WorkoutScreen>
             workoutType: _selectedActivity,
             startTime: _workoutStartTime!,
             durationMinutes: _duration,
-            intervalSeconds: _interval,
+            intervalSeconds: calculatedInterval,
             intensity: _intensity,
           );
         }
@@ -896,15 +950,44 @@ class _WorkoutScreenState extends State<WorkoutScreen>
         print('WorkoutScreen: Error during sync: $e');
       }
 
-      // Create workout history entry with metadata (non-blocking)
-      // Note: rawData will be received via onWorkoutData callback from native side
+      // Fetch and process workout data from device
       try {
-        await _createWorkoutHistoryEntry(
-          null,
-        ); // Will be updated when data is received
+        print('WorkoutScreen: Fetching workout data from device...');
+        final user = context.read<AuthProvider>().user;
+        if (user != null &&
+            _workoutStartTime != null &&
+            _currentDeviceId != null) {
+          final endTime = DateTime.now();
+          final workout = await _workoutService.fetchAndProcessWorkoutData(
+            userId: user.uid,
+            deviceId: _currentDeviceId!,
+            startTime: _workoutStartTime!,
+            endTime: endTime,
+            workoutType: _selectedActivity,
+            userProfile: await _getUserProfile(),
+            intensity: _intensity,
+          );
+
+          if (workout != null) {
+            print('WorkoutScreen: ✅ Workout data processed successfully');
+            print('  Duration: ${workout.durationMinutes} minutes');
+            print(
+              '  Heart Rate - Avg: ${workout.averageHeartRate}, Max: ${workout.maxHeartRate}, Min: ${workout.minHeartRate}',
+            );
+            print(
+              '  Sport Mode HR Entries: ${workout.heartRateData?.length ?? 0}',
+            );
+
+            // Refresh workout history
+            await _loadWorkoutHistory();
+          } else {
+            print('WorkoutScreen: ⚠️ No workout data found on device');
+          }
+        } else {
+          print('WorkoutScreen: Missing user or workout session data');
+        }
       } catch (e) {
-        print('WorkoutScreen: Error creating workout history: $e');
-        // Continue anyway
+        print('WorkoutScreen: Error fetching workout data: $e');
       }
 
       // Always reset workout state regardless of success/failure
@@ -1326,19 +1409,13 @@ class _WorkoutScreenState extends State<WorkoutScreen>
         return;
       }
 
-      print('WorkoutScreen: Checking for pending workout syncs...');
       final pendingWorkouts = await _workoutService.getPendingWorkoutSyncs(
         user.uid,
       );
 
       if (pendingWorkouts.isEmpty) {
-        print('WorkoutScreen: No pending workouts to sync');
         return;
       }
-
-      print(
-        'WorkoutScreen: Found ${pendingWorkouts.length} pending workouts to sync',
-      );
 
       for (final pendingWorkout in pendingWorkouts) {
         try {
@@ -1350,10 +1427,6 @@ class _WorkoutScreenState extends State<WorkoutScreen>
             pendingWorkout['endTime'] as int,
           );
 
-          print(
-            'WorkoutScreen: Syncing workout $workoutId from ${startTime.toIso8601String()} to ${endTime.toIso8601String()}',
-          );
-
           // Get workout data from device for this time range
           final deviceData = await _nexRingService.getWorkoutData(
             startTs: startTime.millisecondsSinceEpoch,
@@ -1361,18 +1434,13 @@ class _WorkoutScreenState extends State<WorkoutScreen>
           );
 
           if (deviceData != null && deviceData.isNotEmpty) {
-            print('WorkoutScreen: Found device data for workout $workoutId');
-
             // Update workout with device data
             await _workoutService.updateWorkoutWithDeviceData(
               userId: user.uid,
               workoutId: workoutId,
               deviceData: deviceData,
             );
-
-            print('WorkoutScreen: Successfully synced workout $workoutId');
           } else {
-            print('WorkoutScreen: No device data found for workout $workoutId');
             // Remove from pending sync if no data found
             await _workoutService.removePendingWorkoutSync(user.uid, workoutId);
           }
@@ -1964,6 +2032,222 @@ class _WorkoutScreenState extends State<WorkoutScreen>
         ],
       ),
     );
+  }
+
+  void _showWorkoutDetails(WorkoutHistory workout) {
+    showDialog(
+      context: context,
+      builder: (BuildContext context) {
+        return Dialog(
+          backgroundColor: const Color.fromARGB(255, 44, 44, 59),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Container(
+            padding: const EdgeInsets.all(20),
+            width: MediaQuery.of(context).size.width * 0.9,
+            height: MediaQuery.of(context).size.height * 0.7,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Workout Details',
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: const Icon(Icons.close, color: Colors.white),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 20),
+                Expanded(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _buildDetailRow(
+                          'Activity',
+                          workout.workoutType.toUpperCase(),
+                        ),
+                        _buildDetailRow('Duration', workout.formattedDuration),
+                        _buildDetailRow('Date', workout.formattedDate),
+                        _buildDetailRow(
+                          'Start Time',
+                          _formatTime(workout.startTime),
+                        ),
+                        _buildDetailRow(
+                          'End Time',
+                          _formatTime(workout.endTime),
+                        ),
+                        if (workout.totalSteps > 0)
+                          _buildDetailRow('Steps', '${workout.totalSteps}'),
+                        if (workout.distance > 0)
+                          _buildDetailRow(
+                            'Distance',
+                            workout.formattedDistance,
+                          ),
+                        if (workout.calories > 0)
+                          _buildDetailRow(
+                            'Calories',
+                            '${workout.calories.toStringAsFixed(1)}',
+                          ),
+                        if (workout.averageHeartRate > 0) ...[
+                          _buildDetailRow(
+                            'Avg Heart Rate',
+                            '${workout.averageHeartRate.toStringAsFixed(0)} bpm',
+                          ),
+                          _buildDetailRow(
+                            'Max Heart Rate',
+                            '${workout.maxHeartRate.toStringAsFixed(0)} bpm',
+                          ),
+                          _buildDetailRow(
+                            'Min Heart Rate',
+                            '${workout.minHeartRate.toStringAsFixed(0)} bpm',
+                          ),
+                        ],
+                        if (workout.intensity != null)
+                          _buildDetailRow(
+                            'Intensity',
+                            _getIntensityName(workout.intensity!),
+                          ),
+                        if (workout.heartRateData != null &&
+                            workout.heartRateData!.isNotEmpty) ...[
+                          const SizedBox(height: 20),
+                          const Text(
+                            'Heart Rate Data',
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Text(
+                            'Sport Mode Entries: ${workout.heartRateData!.length}',
+                            style: const TextStyle(color: Colors.grey),
+                          ),
+                          const SizedBox(height: 10),
+                          Container(
+                            height: 200,
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: const Color.fromARGB(255, 30, 30, 40),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: SingleChildScrollView(
+                              child: Column(
+                                children: workout.heartRateData!.take(10).map((
+                                  entry,
+                                ) {
+                                  final timestamp =
+                                      DateTime.fromMillisecondsSinceEpoch(
+                                        entry['timestamp'] as int,
+                                      );
+                                  return Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 2,
+                                    ),
+                                    child: Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Text(
+                                          _formatTime(timestamp),
+                                          style: const TextStyle(
+                                            color: Colors.grey,
+                                            fontSize: 12,
+                                          ),
+                                        ),
+                                        Text(
+                                          '${entry['heartRate']} bpm',
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 12,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                }).toList(),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildDetailRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label, style: const TextStyle(color: Colors.grey, fontSize: 14)),
+          Text(
+            value,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 14,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _formatTime(DateTime time) {
+    return '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
+  }
+
+  Future<UserProfile> _getUserProfile() async {
+    try {
+      final user = context.read<AuthProvider>().user;
+      if (user != null) {
+        final profile = await _workoutService.getUserProfile(user.uid);
+        return profile ??
+            UserProfile(
+              userId: user.uid,
+              height: 170.0, // Default height
+              weight: 70.0, // Default weight
+              age: 30, // Default age
+              gender: 'male', // Default gender
+            );
+      }
+      return UserProfile(
+        userId: 'default',
+        height: 170.0,
+        weight: 70.0,
+        age: 30,
+        gender: 'male',
+      );
+    } catch (e) {
+      print('WorkoutScreen: Error getting user profile: $e');
+      return UserProfile(
+        userId: 'default',
+        height: 170.0,
+        weight: 70.0,
+        age: 30,
+        gender: 'male',
+      );
+    }
   }
 
   Widget _buildWorkoutHistoryCard(WorkoutHistory workout) {

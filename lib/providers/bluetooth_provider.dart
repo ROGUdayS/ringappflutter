@@ -39,6 +39,9 @@ class BluetoothProvider extends ChangeNotifier {
   DateTime? _permissionCacheTime;
   static const Duration _permissionCacheDuration = Duration(minutes: 5);
 
+  // Workout sync control
+  bool _hasTriggeredWorkoutSync = false;
+
   // Getters
   bool get isInitialized => _isInitialized;
   bool get isConnected => _isConnected;
@@ -368,7 +371,7 @@ class BluetoothProvider extends ChangeNotifier {
         return;
       }
 
-      // Wait for the device to be discovered
+      // Wait for the device to be discovered (30 seconds timeout)
       bool deviceFound = false;
       int attempts = 0;
       const maxAttempts = 30; // 30 seconds timeout
@@ -397,18 +400,16 @@ class BluetoothProvider extends ChangeNotifier {
           _isScanning = false;
           notifyListeners();
 
-          // Attempt to connect using native method first
+          // Attempt to connect using native method
           print('BluetoothProvider: Attempting native reconnection...');
           final connectSuccess = await _bluetoothService
               .attemptReconnectToBoundDevice(boundDevice.id);
 
           if (connectSuccess) {
-            print(
-              'BluetoothProvider: Native reconnection initiated, waiting for stability...',
-            );
+            print('BluetoothProvider: Native reconnection successful');
 
-            // Wait longer for connection to stabilize
-            await Future.delayed(const Duration(seconds: 5));
+            // Wait for connection to stabilize
+            await Future.delayed(const Duration(seconds: 3));
 
             // Verify connection is still active
             try {
@@ -423,7 +424,7 @@ class BluetoothProvider extends ChangeNotifier {
 
                 print('BluetoothProvider: Reconnection verified as stable');
 
-                // Ensure ring service is registered before getting device info
+                // Ensure ring service is registered
                 try {
                   await _bluetoothService.ensureRingServiceRegistered();
                   print(
@@ -434,9 +435,6 @@ class BluetoothProvider extends ChangeNotifier {
                     'BluetoothProvider: Ring service registration failed: $e',
                   );
                 }
-
-                // Wait a bit more for ring service registration to complete
-                await Future.delayed(const Duration(seconds: 1));
 
                 // Refresh device info
                 try {
@@ -458,7 +456,7 @@ class BluetoothProvider extends ChangeNotifier {
                   );
                 }
 
-                // Start battery monitoring for real-time updates
+                // Start battery monitoring
                 try {
                   await _bluetoothService.startBatteryMonitoring();
                   print('BluetoothProvider: Battery monitoring started');
@@ -484,54 +482,10 @@ class BluetoothProvider extends ChangeNotifier {
               notifyListeners();
             }
           } else {
-            // Fallback to regular connect method
-            print(
-              'BluetoothProvider: Native reconnection failed, trying regular connect...',
-            );
-            final fallbackSuccess = await _bluetoothService.connect(
-              boundDevice.id,
-            );
-            if (fallbackSuccess) {
-              _connectedDeviceId = boundDevice.id;
-              _connectedDeviceName = boundDevice.name;
-              _connectionState = ConnectionState.connected;
-              _isConnected = true;
-
-              print(
-                'BluetoothProvider: Successfully reconnected using fallback method: ${boundDevice.name}',
-              );
-
-              // Wait for connection to stabilize and services to be discovered
-              await Future.delayed(const Duration(seconds: 3));
-
-              // Ensure ring service is registered before getting device info
-              await _bluetoothService.ensureRingServiceRegistered();
-
-              // Wait a bit more for ring service registration to complete
-              await Future.delayed(const Duration(seconds: 1));
-
-              // Refresh device info
-              await refreshConnectedDeviceInfo();
-
-              // Start background service
-              await startBackgroundService();
-
-              // Start battery monitoring for real-time updates
-              try {
-                await _bluetoothService.startBatteryMonitoring();
-                print(
-                  'BluetoothProvider: Battery monitoring started (fallback)',
-                );
-              } catch (e) {
-                print(
-                  'BluetoothProvider: Failed to start battery monitoring (fallback): $e',
-                );
-              }
-
-              notifyListeners();
-            } else {
-              print('BluetoothProvider: Failed to reconnect to bound device');
-            }
+            print('BluetoothProvider: Native reconnection failed');
+            _connectionState = ConnectionState.disconnected;
+            _isConnected = false;
+            notifyListeners();
           }
           break;
         }
@@ -558,6 +512,29 @@ class BluetoothProvider extends ChangeNotifier {
       if (_boundDeviceId != null && !isConnected) {
         print('BluetoothProvider: Starting background reconnection...');
         await attemptReconnectToBoundDevice();
+
+        // If still not connected after first attempt, schedule retry every 15 seconds
+        if (!isConnected) {
+          print(
+            'BluetoothProvider: First reconnection attempt failed, scheduling retry every 15 seconds',
+          );
+          _scheduleReconnectionRetry();
+        }
+      }
+    });
+  }
+
+  /// Schedule reconnection retry every 15 seconds
+  void _scheduleReconnectionRetry() {
+    Future.delayed(const Duration(seconds: 15), () async {
+      if (!isConnected && _boundDeviceId != null) {
+        print('BluetoothProvider: Executing scheduled reconnection retry');
+        await attemptReconnectToBoundDevice();
+
+        // Continue retrying every 15 seconds if still not connected
+        if (!isConnected) {
+          _scheduleReconnectionRetry();
+        }
       }
     });
   }
@@ -565,11 +542,19 @@ class BluetoothProvider extends ChangeNotifier {
   /// Trigger pending workout sync when device connects
   void _triggerPendingWorkoutSync() {
     // Use a delayed call to ensure the connection is fully established
-    Future.delayed(const Duration(seconds: 2), () {
-      print('BluetoothProvider: Triggering pending workout sync...');
-      // This will be handled by the workout screen when it detects connection
-      notifyListeners();
-    });
+    // Only trigger if we haven't already triggered recently
+    if (!_hasTriggeredWorkoutSync) {
+      _hasTriggeredWorkoutSync = true;
+      Future.delayed(const Duration(seconds: 2), () {
+        print('BluetoothProvider: Triggering pending workout sync...');
+        // This will be handled by the workout screen when it detects connection
+        notifyListeners();
+        // Reset the flag after a delay to allow future triggers
+        Future.delayed(const Duration(seconds: 5), () {
+          _hasTriggeredWorkoutSync = false;
+        });
+      });
+    }
   }
 
   /// Check if Bluetooth is available and request permissions if needed

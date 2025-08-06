@@ -54,6 +54,11 @@ import ObjectiveC
     private var isMeasuringSpO2: Bool = false
     private var isMeasuringHeartRate: Bool = false
     
+    // Sport mode tracking
+    private var isSportModeActive: Bool = false
+    private var sportModeStartTime: Date?
+    private var sportModeHeartRateData: [[String: Any]] = []
+    
     // Stored callbacks for measurement results
     private var temperatureResultCallback: FlutterResult?
     private var spo2ResultCallback: FlutterResult?
@@ -74,6 +79,7 @@ import ObjectiveC
     private var reconnectDelay: TimeInterval = 2.0 // Start with 2 seconds
     private var reconnectTimer: Timer?
     private var lastConnectedDeviceMac: String?
+    private var lastConnectedDevice: SRBLeService?
     
     // Health measurement interval properties
     private var currentMeasurementInterval: Int = 600 // Default 10 minutes in seconds
@@ -162,18 +168,28 @@ import ObjectiveC
     
     // MARK: - Flutter Integration
     @objc static func register(with registrar: FlutterPluginRegistrar) {
+        print("NexRingService: 🔧 Registering method channel 'nexring_service'")
         let channel = FlutterMethodChannel(name: "nexring_service", binaryMessenger: registrar.messenger())
         let instance = NexRingService()
         instance.methodChannel = channel
         registrar.addMethodCallDelegate(instance, channel: channel)
         
         // Set up event channel for device updates
+        print("NexRingService: 🔧 Setting up event channel 'nexring_events'")
         let eventChannel = FlutterEventChannel(name: "nexring_events", binaryMessenger: registrar.messenger())
         eventChannel.setStreamHandler(instance)
+        
+        print("NexRingService: ✅ Method channel registration completed")
     }
     
     // MARK: - Method Channel Handler
     public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+        print("NexRingService: 🔍 Method channel called with method: \(call.method)")
+        print("NexRingService: 🔍 Method arguments: \(call.arguments ?? "nil")")
+        print("NexRingService: 🔍 Current thread: \(Thread.current)")
+        print("NexRingService: 🔍 Method channel instance: \(self)")
+        print("NexRingService: 🔍 Method channel handler is being called!")
+        
         switch call.method {
         case "initialize":
             initialize(result: result)
@@ -270,6 +286,8 @@ import ObjectiveC
             getSpOMeasurementParam(result: result)
         case "clearSpO2Settings":
             clearSpO2Settings(result: result)
+        case "clearDeviceData":
+            clearDeviceData(result: result)
         case "setSpOMeasurementParam":
             setSpOMeasurementParam(call: call, result: result)
         case "getHeartRateHistory":
@@ -286,7 +304,16 @@ import ObjectiveC
             getWorkoutData(call: call, result: result)
         case "syncWorkoutData":
             syncWorkoutData(result: result)
+        case "getCurrentSportModeData":
+            getCurrentSportModeData(result: result)
+        case "querySleepData":
+            querySleepData(call: call, result: result)
+        case "queryHeartRateData":
+            queryHeartRateData(call: call, result: result)
+        case "queryHeartRateDataWithRange":
+            queryHeartRateDataWithRange(call: call, result: result)
         default:
+            print("NexRingService: ❌ Unhandled method: \(call.method)")
             result(FlutterMethodNotImplemented)
         }
     }
@@ -961,6 +988,10 @@ extension NexRingService: SRBleScanProtocal {
     func srBleDidConnectPeripheral(_ service: SRBLeService!) {
         currentDevice = service
         
+        // Clear stored reconnection data since we're now connected
+        lastConnectedDevice = nil
+        lastConnectedDeviceMac = nil
+        
         // Stop auto-reconnection if it was active
         if isAutoReconnecting {
             print("NexRingService: Connection successful, stopping auto-reconnection")
@@ -985,6 +1016,7 @@ extension NexRingService: SRBleScanProtocal {
         if currentDevice?.macAddress == service.macAddress {
             // Store the device for reconnection
             lastConnectedDeviceMac = service.macAddress
+            lastConnectedDevice = currentDevice // Store the full device object
             print("NexRingService: Stored device for reconnection: \(lastConnectedDeviceMac ?? "nil")")
             currentDevice = nil
         }
@@ -1129,13 +1161,32 @@ extension NexRingService: SRBleDataProtocal {
     
     @objc func srBleRealtimeHeartRate(_ hr: NSNumber!) {
         // Handle real-time heart rate data
-        print("NexRingService: Heart rate received: \(hr.doubleValue) - isMeasuringHeartRate: \(isMeasuringHeartRate)")
+        print("NexRingService: 🫀 HEART RATE RECEIVED: \(hr.doubleValue) bpm - isMeasuringHeartRate: \(isMeasuringHeartRate), isSportModeActive: \(isSportModeActive)")
+        print("NexRingService: 🔍 Heart rate callback triggered - Device state: \(currentDevice?.description ?? "nil")")
+        print("NexRingService: 🔍 RingSDK state: \(ringSDK.description)")
+        print("NexRingService: 🔍 Heart rate value: \(hr.intValue) bpm")
+        print("NexRingService: 🔍 Heart rate timestamp: \(Date())")
         
-        // Send heart rate data to Flutter
+        // Store heart rate data during sport mode
+        if isSportModeActive {
+            print("NexRingService: 🏃‍♂️ Heart rate received during sport mode: \(hr.intValue) bpm")
+            print("NexRingService: 🏃‍♂️ Storing heart rate data for workout history")
+            
+            let heartRateEntry: [String: Any] = [
+                "timestamp": Date().timeIntervalSince1970 * 1000,
+                "heartRate": hr.intValue,
+                "isSportMode": true
+            ]
+            sportModeHeartRateData.append(heartRateEntry)
+            print("NexRingService: 🏃‍♂️ Stored heart rate data - Total entries: \(sportModeHeartRateData.count)")
+        }
+        
+        // Send general heart rate data to Flutter
         let eventData: [String: Any] = [
             "type": "heartRate",
             "heartRate": hr.doubleValue,
-            "timestamp": Date().timeIntervalSince1970 * 1000
+            "timestamp": Date().timeIntervalSince1970 * 1000,
+            "isSportMode": isSportModeActive
         ]
         print("NexRingService: Sending heart rate event to Flutter: \(eventData)")
         sendEvent(eventData)
@@ -1286,6 +1337,26 @@ extension NexRingService: SRBleDataProtocal {
     
     @objc func srBleOEMAuthResult(_ authSucceddful: Bool) {
         // Handle OEM auth result
+        print("NexRingService: 🔐 OEM Auth result: \(authSucceddful ? "SUCCESS" : "FAILED")")
+        
+        if authSucceddful {
+            print("NexRingService: ✅ OEM authentication successful")
+            // Send success event to Flutter
+            let authData: [String: Any] = [
+                "type": "oem_auth_result",
+                "success": true
+            ]
+            sendEvent(authData)
+        } else {
+            print("NexRingService: ❌ OEM authentication failed - please check company name")
+            // Send failure event to Flutter
+            let authData: [String: Any] = [
+                "type": "oem_auth_result",
+                "success": false,
+                "error": "OEM authentication failed - please check company name"
+            ]
+            sendEvent(authData)
+        }
     }
     
     @objc func srBleFunctionErrorCallBack(_ error: FUNCTION_ERROR, MehthodName mehthodName: String!) {
@@ -1934,6 +2005,12 @@ extension NexRingService {
             return
         }
         
+        // Don't attempt reconnection if we're already connected
+        if currentDevice != nil {
+            print("NexRingService: Device already connected, skipping auto-reconnection")
+            return
+        }
+        
         let deviceToReconnect = lastConnectedDeviceMac ?? currentDevice?.macAddress
         guard let deviceMac = deviceToReconnect, !deviceMac.isEmpty else {
             print("NexRingService: No valid device MAC to reconnect to")
@@ -1958,6 +2035,13 @@ extension NexRingService {
     private func attemptReconnection(deviceMac: String) {
         if !isAutoReconnecting {
             print("NexRingService: Auto-reconnection stopped")
+            return
+        }
+        
+        // Don't attempt reconnection if we're already connected
+        if currentDevice != nil {
+            print("NexRingService: Device already connected, stopping auto-reconnection")
+            stopAutoReconnection()
             return
         }
         
@@ -1986,38 +2070,74 @@ extension NexRingService {
         // Attempt to connect using SDK with proper error handling
         print("NexRingService: Attempting to reconnect to device: \(deviceMac)")
         
-        do {
-            // Create a device object for reconnection
-            let device = SRBLeService()
-            device.macAddress = deviceMac
+        // Try to use the stored device object first, then fall back to discovered devices
+        let deviceToUse = lastConnectedDevice ?? discoveredDevices.first { $0.macAddress == deviceMac }
+        
+        if let device = deviceToUse {
+            print("NexRingService: Found device for reconnection")
             
-            // Validate device before attempting connection
+            // Additional safety check: ensure device has valid data
             guard device.macAddress != nil && !device.macAddress!.isEmpty else {
-                print("NexRingService: Invalid device MAC address for reconnection")
+                print("NexRingService: Device has invalid MAC address, skipping reconnection")
                 stopAutoReconnection()
                 return
             }
             
-            // Attempt connection with error handling
-            let connectionResult = ringSDK.connectDevice(device)
-            print("NexRingService: Connection attempt result: \(connectionResult)")
-            
-            // Set up timer for next attempt if this one fails
-            reconnectTimer = Timer.scheduledTimer(withTimeInterval: reconnectDelay, repeats: false) { _ in
-                if self.isAutoReconnecting && self.currentDevice == nil {
-                    print("NexRingService: Reconnection attempt failed, scheduling next attempt")
-                    // Increase delay with exponential backoff
-                    self.reconnectDelay = min(self.reconnectDelay * 1.5, 30.0) // Max 30 seconds
-                    self.attemptReconnection(deviceMac: deviceMac)
-                }
+            // Additional safety check: ensure device has a valid peripheral reference
+            guard let peripheral = device.value(forKey: "peripheral") as? CBPeripheral else {
+                print("NexRingService: Device has no valid peripheral reference, skipping reconnection")
+                stopAutoReconnection()
+                return
             }
             
-        } catch {
-            print("NexRingService: Error during reconnection attempt: \(error)")
-            // Schedule next attempt with increased delay
-            reconnectTimer = Timer.scheduledTimer(withTimeInterval: reconnectDelay * 2, repeats: false) { _ in
-                if self.isAutoReconnecting {
-                    self.attemptReconnection(deviceMac: deviceMac)
+            // Additional safety check: ensure peripheral is not already connecting
+            if peripheral.state == .connecting {
+                print("NexRingService: Peripheral is already connecting, skipping reconnection")
+                stopAutoReconnection()
+                return
+            }
+            
+            // Additional safety check: ensure peripheral is not already connected
+            if peripheral.state == .connected {
+                print("NexRingService: Peripheral is already connected, skipping reconnection")
+                stopAutoReconnection()
+                return
+            }
+            
+            // Attempt connection with the device (which has the peripheral reference)
+            do {
+                let connectionResult = ringSDK.connectDevice(device)
+                print("NexRingService: Connection attempt result: \(connectionResult)")
+                
+                // Set up timer for next attempt if this one fails
+                reconnectTimer = Timer.scheduledTimer(withTimeInterval: reconnectDelay, repeats: false) { _ in
+                    if self.isAutoReconnecting && self.currentDevice == nil {
+                        print("NexRingService: Reconnection attempt failed, scheduling next attempt")
+                        // Increase delay with exponential backoff
+                        self.reconnectDelay = min(self.reconnectDelay * 1.5, 30.0) // Max 30 seconds
+                        self.attemptReconnection(deviceMac: deviceMac)
+                    }
+                }
+            } catch {
+                print("NexRingService: Error during reconnection attempt: \(error)")
+                // Schedule next attempt with increased delay
+                reconnectTimer = Timer.scheduledTimer(withTimeInterval: reconnectDelay * 2, repeats: false) { _ in
+                    if self.isAutoReconnecting {
+                        self.attemptReconnection(deviceMac: deviceMac)
+                    }
+                }
+            }
+        } else {
+            print("NexRingService: Device not found for reconnection, attempting scan-based reconnection")
+            
+            // If we don't have the device, we need to scan for it first
+            // This is a fallback approach that should be avoided in most cases
+            startScan { _ in
+                // After scan completes, try reconnection again
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                    if self.isAutoReconnecting {
+                        self.attemptReconnection(deviceMac: deviceMac)
+                    }
                 }
             }
         }
@@ -2238,6 +2358,39 @@ extension NexRingService {
         result(true)
     }
     
+    private func clearDeviceData(result: @escaping FlutterResult) {
+        do {
+            print("NexRingService: Clearing all device data...")
+            
+            guard let currentDevice = currentDevice else {
+                print("NexRingService: No device connected for clearing data")
+                result(FlutterError(code: "CLEAR_ERROR", message: "No device connected", details: nil))
+                return
+            }
+            
+            // Clear all device data using SDK
+            print("NexRingService: 🗑️ Clearing device data using SDK...")
+            
+            // Call the SDK method to clear device history cache (including workout data)
+            print("NexRingService: 🗑️ Calling functionClearDeviceHistoryCache...")
+            ringSDK.functionClearDeviceHistoryCache()
+            print("NexRingService: ✅ Device history cache cleared successfully")
+            
+            // Clear sport mode data
+            isSportModeActive = false
+            sportModeStartTime = nil
+            sportModeHeartRateData.removeAll()
+            print("NexRingService: Cleared sport mode data")
+            
+            print("NexRingService: ✅ All device data cleared successfully")
+            result(true)
+            
+        } catch {
+            print("NexRingService: Error clearing device data: \(error)")
+            result(FlutterError(code: "CLEAR_ERROR", message: "Failed to clear device data", details: error.localizedDescription))
+        }
+    }
+    
     private func setSpOMeasurementParam(call: FlutterMethodCall, result: @escaping FlutterResult) {
         do {
             let args = call.arguments as? [String: Any]
@@ -2407,15 +2560,82 @@ extension NexRingService {
         }
     }
     
+    // MARK: - Helper Methods
+    
+    private func fetchHeartRateDataAfterWorkout(currentDevice: SRBLeService, completion: @escaping ([[String: Any]]) -> Void) {
+        print("NexRingService: 🫀 Fetching heart rate data after workout...")
+        
+        // Calculate time range for the workout period (last 2 hours to be safe)
+        let endDate = Date()
+        let startDate = Calendar.current.date(byAdding: .hour, value: -2, to: endDate) ?? endDate
+        
+        print("NexRingService: 🫀 Querying heart rate data from \(startDate) to \(endDate)")
+        
+        // Query heart rate data using iOS SDK
+        DBHeartRate.query(by: currentDevice.macAddress, begin: startDate, end: endDate, orderBeTimeDesc: false) { results, maxHr, minHr, avgHr in
+            var heartRateData: [[String: Any]] = []
+            
+            print("NexRingService: 🫀 Found \(results.count) heart rate records")
+            
+            for heartRate in results {
+                if let hr = heartRate as? DBHeartRate {
+                    // Check if this heart rate reading was during sport mode
+                    // Since isSportMode property is not available in current SDK version,
+                    // we'll check if the timestamp falls within the sport mode period
+                    let isSportMode = self.sportModeStartTime != nil && 
+                                    hr.time >= self.sportModeStartTime! && 
+                                    hr.time <= endDate
+                    
+                    let heartRateEntry: [String: Any] = [
+                        "timestamp": hr.time.timeIntervalSince1970 * 1000,
+                        "heartRate": hr.value.intValue,
+                        "isSportMode": isSportMode
+                    ]
+                    heartRateData.append(heartRateEntry)
+                    print("NexRingService: 🏃‍♂️ Found heart rate: \(hr.value.intValue) bpm at \(hr.time) (sport mode: \(isSportMode))")
+                }
+            }
+            
+            print("NexRingService: 🫀 Returning \(heartRateData.count) heart rate records")
+            completion(heartRateData)
+        }
+    }
+    
     // MARK: - Workout Mode Methods
     
     private func startWorkoutMode(call: FlutterMethodCall, result: @escaping FlutterResult) {
         do {
+            print("NexRingService: 🚀 iOS startWorkoutMode method called!")
             print("NexRingService: Starting workout mode...")
             
             guard let currentDevice = currentDevice else {
                 print("NexRingService: No device connected for workout mode")
                 result(FlutterError(code: "WORKOUT_ERROR", message: "No device connected", details: nil))
+                return
+            }
+            
+            // Check for OEM auth requirements
+            if let needOemAuth = currentDevice.needOemAuth, needOemAuth.boolValue {
+                print("NexRingService: 🔐 Device requires OEM authentication")
+                if let authSnData = currentDevice.authSnData {
+                    print("NexRingService: 🔐 Auth SN data available, proceeding with workout mode")
+                } else {
+                    print("NexRingService: ❌ Device requires OEM auth but no auth SN data available")
+                    result(FlutterError(code: "WORKOUT_ERROR", message: "Device requires OEM authentication", details: nil))
+                    return
+                }
+            } else {
+                print("NexRingService: ✅ No OEM auth required for this device")
+            }
+            
+            // Check device capabilities
+            print("NexRingService: 🔍 Device capabilities - isSupportSportMode: \(currentDevice.isSupportSportMode)")
+            print("NexRingService: 🔍 Device capabilities - isBinded: \(currentDevice.isBinded)")
+            print("NexRingService: 🔍 Device capabilities - hrMeasureDurations: \(currentDevice.hrMeasureDurations)")
+            
+            if !currentDevice.isSupportSportMode {
+                print("NexRingService: ❌ Device does not support sport mode")
+                result(FlutterError(code: "WORKOUT_ERROR", message: "Device does not support sport mode", details: nil))
                 return
             }
             
@@ -2442,12 +2662,80 @@ extension NexRingService {
             // Determine workout type based on isRunning parameter
             let workoutType: WORKOUT_TYPE = isRunning ? WORKOUT_TYPE(rawValue: 1)! : WORKOUT_TYPE(rawValue: 0)!
             
-            // Start workout mode using iOS SDK
-            ringSDK.functionStartSportMode(UInt16(duration), valueInterval: UInt16(interval), work: workoutType)
+            // Start workout mode using iOS SDK (heart rate is automatically collected during sport mode)
+            print("NexRingService: 🏃‍♂️ Starting sport mode with SDK...")
+            print("NexRingService: 📊 Sport mode parameters - Duration: \(duration)min, Interval: \(interval)s, WorkoutType: \(workoutType)")
             
-            print("NexRingService: Workout mode started successfully")
-            print("NexRingService: Workout mode active - device will now record data at \(interval)s intervals for \(duration) minutes")
-            print("NexRingService: Workout type: \(isRunning ? "Running" : "Walking")")
+            let sportResult = ringSDK.functionStartSportMode(UInt16(duration), valueInterval: UInt16(interval), work: workoutType)
+            print("NexRingService: Sport mode start result: \(sportResult)")
+            
+            // Set sport mode state
+            isSportModeActive = true
+            sportModeStartTime = Date()
+            sportModeHeartRateData.removeAll()
+            print("NexRingService: ✅ Sport mode state set - isSportModeActive: \(isSportModeActive), startTime: \(sportModeStartTime?.description ?? "nil")")
+            
+            // Start heart rate monitoring during sport mode with a delay to ensure device is ready
+            print("NexRingService: 🫀 Starting heart rate monitoring for sport mode...")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { // 2 second delay to ensure device is ready
+                print("NexRingService: 🫀 Delayed heart rate monitoring start - checking device state...")
+                if self.isSportModeActive && self.currentDevice != nil {
+                    print("NexRingService: 🫀 Device is ready, starting heart rate monitoring...")
+                    print("NexRingService: 🫀 Device capabilities - isSupportSportMode: \(self.currentDevice?.isSupportSportMode ?? false)")
+                    
+                    // Check if device supports heart rate monitoring
+                    if self.currentDevice?.isSupportSportMode == true {
+                        print("NexRingService: 🫀 Device supports sport mode, starting heart rate monitoring...")
+                        
+                        // Start heart rate monitoring
+                        print("NexRingService: 🫀 Calling functionOxygenOrHeartRate for heart rate monitoring...")
+                        let hrResult = self.ringSDK.functionOxygenOrHeartRate(REALTIME_MEASURE_TYPE(rawValue: 0)!, isOpen: true) // REALTIME_MEASURE_HR = 0x00
+                        print("NexRingService: 🫀 Heart rate monitoring start result: \(hrResult)")
+                        
+                        // Set a flag to track if heart rate monitoring is active
+                        self.isMeasuringHeartRate = true
+                        print("NexRingService: 🫀 Heart rate monitoring flag set to true")
+                        
+                        // Add a check to see if heart rate monitoring is working after 5 seconds
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) {
+                            if self.isSportModeActive && self.sportModeHeartRateData.isEmpty {
+                                print("NexRingService: ⚠️ Heart rate monitoring started but no data received after 5 seconds")
+                                print("NexRingService: ⚠️ This might indicate that the device is not collecting heart rate data during sport mode")
+                                print("NexRingService: ⚠️ Trying to restart heart rate monitoring...")
+                                
+                                // Try to restart heart rate monitoring
+                                self.ringSDK.functionOxygenOrHeartRate(REALTIME_MEASURE_TYPE(rawValue: 0)!, isOpen: false)
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                                    let restartResult = self.ringSDK.functionOxygenOrHeartRate(REALTIME_MEASURE_TYPE(rawValue: 0)!, isOpen: true)
+                                    print("NexRingService: 🫀 Heart rate monitoring restarted with result: \(restartResult)")
+                                }
+                            } else {
+                                print("NexRingService: ✅ Heart rate monitoring is working - received \(self.sportModeHeartRateData.count) readings")
+                            }
+                        }
+                    } else {
+                        print("NexRingService: ❌ Device does not support sport mode, cannot start heart rate monitoring")
+                    }
+                } else {
+                    print("NexRingService: ❌ Cannot start heart rate monitoring - sport mode not active or device not connected")
+                }
+            }
+            print("NexRingService: 🫀 Heart rate monitoring scheduled to start in 2 seconds")
+            
+            // Get temperature once (following demo app pattern)
+            print("NexRingService: 🌡️ Getting temperature once...")
+            ringSDK.functionGetTemperatureOnce()
+            
+            // Check device capabilities
+            print("NexRingService: 🔍 Device state check - isBinded: \(currentDevice.isBinded)")
+            
+            print("NexRingService: 🫀 Heart rate data will be collected during sport mode")
+            print("NexRingService: 🫀 Device will automatically collect heart rate data during sport mode")
+            
+            print("NexRingService: ✅ Sport mode started successfully")
+            print("NexRingService: 📊 Sport mode active - device will now record data at \(interval)s intervals for \(duration) minutes")
+            print("NexRingService: 🏃‍♂️ Sport type: \(isRunning ? "Running" : "Walking")")
+            print("NexRingService: 🫀 Heart rate will be automatically collected during sport mode")
             
             result(true)
             
@@ -2468,10 +2756,35 @@ extension NexRingService {
             }
             
             // End workout mode using iOS SDK
+            print("NexRingService: 🏃‍♂️ Ending sport mode...")
             ringSDK.functionShutdownSportMode()
             
-            print("NexRingService: Workout mode ended successfully")
-            result(true)
+            // Stop heart rate monitoring
+            print("NexRingService: 🫀 Stopping heart rate monitoring for sport mode...")
+            ringSDK.functionOxygenOrHeartRate(REALTIME_MEASURE_TYPE(rawValue: 0)!, isOpen: false) // REALTIME_MEASURE_HR = 0x00
+            print("NexRingService: 🫀 Heart rate monitoring stopped for sport mode")
+            
+            // Clear sport mode state
+            isSportModeActive = false
+            sportModeStartTime = nil
+            
+            print("NexRingService: ✅ Sport mode ended successfully")
+            print("NexRingService: 📊 Collected \(sportModeHeartRateData.count) heart rate readings during sport mode")
+            
+            // Fetch heart rate data after workout ends
+            fetchHeartRateDataAfterWorkout(currentDevice: currentDevice) { heartRateData in
+                print("NexRingService: 🫀 Fetched \(heartRateData.count) heart rate records after workout")
+                
+                // Send heart rate data to Flutter
+                let workoutEndData: [String: Any] = [
+                    "type": "workout_ended",
+                    "heartRateData": heartRateData,
+                    "sportModeHeartRateData": self.sportModeHeartRateData
+                ]
+                self.sendEvent(workoutEndData)
+                
+                result(true)
+            }
             
         } catch {
             print("NexRingService: Error ending workout mode: \(error)")
@@ -2490,10 +2803,35 @@ extension NexRingService {
             }
             
             // Force end workout mode using iOS SDK (same as normal end)
+            print("NexRingService: 🏃‍♂️ Force ending sport mode...")
             ringSDK.functionShutdownSportMode()
             
-            print("NexRingService: Workout mode force ended successfully")
-            result(true)
+            // Stop heart rate monitoring
+            print("NexRingService: 🫀 Stopping heart rate monitoring for sport mode...")
+            ringSDK.functionOxygenOrHeartRate(REALTIME_MEASURE_TYPE(rawValue: 0)!, isOpen: false) // REALTIME_MEASURE_HR = 0x00
+            print("NexRingService: 🫀 Heart rate monitoring stopped for sport mode")
+            
+            // Clear sport mode state
+            isSportModeActive = false
+            sportModeStartTime = nil
+            
+            print("NexRingService: ✅ Sport mode force ended successfully")
+            print("NexRingService: 📊 Collected \(sportModeHeartRateData.count) heart rate readings during sport mode")
+            
+            // Fetch heart rate data after workout ends
+            fetchHeartRateDataAfterWorkout(currentDevice: currentDevice) { heartRateData in
+                print("NexRingService: 🫀 Fetched \(heartRateData.count) heart rate records after workout")
+                
+                // Send heart rate data to Flutter
+                let workoutEndData: [String: Any] = [
+                    "type": "workout_ended",
+                    "heartRateData": heartRateData,
+                    "sportModeHeartRateData": self.sportModeHeartRateData
+                ]
+                self.sendEvent(workoutEndData)
+                
+                result(true)
+            }
             
         } catch {
             print("NexRingService: Error force ending workout mode: \(error)")
@@ -2522,7 +2860,7 @@ extension NexRingService {
             let startDate = Date(timeIntervalSince1970: TimeInterval(startTs / 1000))
             let endDate = Date(timeIntervalSince1970: TimeInterval(endTs / 1000))
             
-            // Query workout data using iOS SDK
+            // Query workout data using iOS SDK (using renamed method)
             DBHistoryDataSr03.queryForSport(by: btMac, begin: startDate, end: endDate, orderBeTimeDesc: false) { results in
                 let workoutArray = results as? [[String: Any]] ?? []
                 print("NexRingService: Retrieved \(workoutArray.count) workout data entries")
@@ -2554,6 +2892,180 @@ extension NexRingService {
         } catch {
             print("NexRingService: Error syncing workout data: \(error)")
             result(FlutterError(code: "WORKOUT_ERROR", message: "Failed to sync workout data", details: error.localizedDescription))
+        }
+    }
+    
+    private func getCurrentSportModeData(result: @escaping FlutterResult) {
+        do {
+            print("NexRingService: Getting current sport mode data...")
+            
+            if isSportModeActive && !sportModeHeartRateData.isEmpty {
+                print("NexRingService: 📊 Returning \(sportModeHeartRateData.count) sport mode heart rate readings")
+                result(sportModeHeartRateData)
+            } else {
+                print("NexRingService: 📊 No active sport mode data available")
+                result([])
+            }
+            
+        } catch {
+            print("NexRingService: Error getting current sport mode data: \(error)")
+            result(FlutterError(code: "SPORT_MODE_ERROR", message: "Failed to get current sport mode data", details: error.localizedDescription))
+        }
+    }
+    
+    private func querySleepData(call: FlutterMethodCall, result: @escaping FlutterResult) {
+        do {
+            print("NexRingService: Querying sleep data...")
+            
+            guard let currentDevice = currentDevice else {
+                print("NexRingService: No device connected for querying sleep data")
+                result(FlutterError(code: "SLEEP_DATA_ERROR", message: "No device connected", details: nil))
+                return
+            }
+            
+            let args = call.arguments as? [String: Any]
+            let macAddress = args?["macAddress"] as? String ?? ""
+            let dateString = args?["date"] as? String ?? ""
+            
+            print("NexRingService: Querying sleep data for device: \(macAddress), date: \(dateString)")
+            
+            // Convert date string to NSDate
+            let dateFormatter = DateFormatter()
+            dateFormatter.dateFormat = "yyyy-MM-dd"
+            guard let date = dateFormatter.date(from: dateString) else {
+                print("NexRingService: Invalid date format")
+                result(FlutterError(code: "SLEEP_DATA_ERROR", message: "Invalid date format", details: nil))
+                return
+            }
+            
+            // Query sleep data using demo app method signature
+            DBHistoryDataSr03.queryueryRestHrBymacAdres(macAddress, date: date) { restHr in
+                let sleepData: [String: Any] = [
+                    "macAddress": macAddress,
+                    "date": dateString,
+                    "restHr": restHr.intValue
+                ]
+                print("NexRingService: Retrieved sleep data: \(sleepData)")
+                result(sleepData)
+            }
+            
+        } catch {
+            print("NexRingService: Error querying sleep data: \(error)")
+            result(FlutterError(code: "SLEEP_DATA_ERROR", message: "Failed to query sleep data", details: error.localizedDescription))
+        }
+    }
+    
+    private func queryHeartRateData(call: FlutterMethodCall, result: @escaping FlutterResult) {
+        do {
+            print("NexRingService: Querying heart rate data...")
+            
+            guard let currentDevice = currentDevice else {
+                print("NexRingService: No device connected for querying heart rate data")
+                result(FlutterError(code: "HEART_RATE_ERROR", message: "No device connected", details: nil))
+                return
+            }
+            
+            let args = call.arguments as? [String: Any]
+            let macAddress = args?["macAddress"] as? String ?? ""
+            let beginTs = args?["beginTs"] as? Int64 ?? 0
+            let endTs = args?["endTs"] as? Int64 ?? 0
+            let isDesc = args?["isDesc"] as? Bool ?? false
+            
+            print("NexRingService: Querying heart rate data for device: \(macAddress), from: \(beginTs) to: \(endTs)")
+            
+            // Convert timestamps to NSDate
+            let beginDate = Date(timeIntervalSince1970: TimeInterval(beginTs / 1000))
+            let endDate = Date(timeIntervalSince1970: TimeInterval(endTs / 1000))
+            
+            // Query heart rate data using SDK method
+            DBHeartRate.query(by: macAddress, begin: beginDate, end: endDate, orderBeTimeDesc: isDesc, cpmplete: { results, maxHr, minHr, avgHr in
+                var heartRateData: [[String: Any]] = []
+                
+                for heartRate in results {
+                    if let hr = heartRate as? DBHeartRate {
+                        let entry: [String: Any] = [
+                            "timestamp": hr.time.timeIntervalSince1970,
+                            "heartRate": hr.value.intValue,
+                            "isSportMode": false // Default to false, will be updated if we find the property
+                        ]
+                        heartRateData.append(entry)
+                    }
+                }
+                
+                let response: [String: Any] = [
+                    "data": heartRateData,
+                    "maxHr": maxHr.intValue,
+                    "minHr": minHr.intValue,
+                    "avgHr": avgHr.intValue,
+                    "count": heartRateData.count
+                ]
+                
+                print("NexRingService: Retrieved \(heartRateData.count) heart rate entries")
+                print("NexRingService: Heart rate stats - Max: \(maxHr.intValue), Min: \(minHr.intValue), Avg: \(avgHr.intValue)")
+                result(response)
+            })
+            
+        } catch {
+            print("NexRingService: Error querying heart rate data: \(error)")
+            result(FlutterError(code: "HEART_RATE_ERROR", message: "Failed to query heart rate data", details: error.localizedDescription))
+        }
+    }
+    
+    private func queryHeartRateDataWithRange(call: FlutterMethodCall, result: @escaping FlutterResult) {
+        do {
+            print("NexRingService: Querying heart rate data with range limit...")
+            
+            guard let currentDevice = currentDevice else {
+                print("NexRingService: No device connected for querying heart rate data")
+                result(FlutterError(code: "HEART_RATE_ERROR", message: "No device connected", details: nil))
+                return
+            }
+            
+            let args = call.arguments as? [String: Any]
+            let macAddress = args?["macAddress"] as? String ?? ""
+            let beginTs = args?["beginTs"] as? Int64 ?? 0
+            let endTs = args?["endTs"] as? Int64 ?? 0
+            let rangeLimit = args?["rangeLimit"] as? Bool ?? false
+            let isDesc = args?["isDesc"] as? Bool ?? false
+            
+            print("NexRingService: Querying heart rate data with range limit for device: \(macAddress), from: \(beginTs) to: \(endTs), rangeLimit: \(rangeLimit)")
+            
+            // Convert timestamps to NSDate
+            let beginDate = Date(timeIntervalSince1970: TimeInterval(beginTs / 1000))
+            let endDate = Date(timeIntervalSince1970: TimeInterval(endTs / 1000))
+            
+            // Query heart rate data with range limit using SDK method (using same method as regular query)
+            DBHeartRate.query(by: macAddress, begin: beginDate, end: endDate, orderBeTimeDesc: isDesc, cpmplete: { results, maxHr, minHr, avgHr in
+                var heartRateData: [[String: Any]] = []
+                
+                for heartRate in results {
+                    if let hr = heartRate as? DBHeartRate {
+                        let entry: [String: Any] = [
+                            "timestamp": hr.time.timeIntervalSince1970,
+                            "heartRate": hr.value.intValue,
+                            "isSportMode": false // Default to false, will be updated if we find the property
+                        ]
+                        heartRateData.append(entry)
+                    }
+                }
+                
+                let response: [String: Any] = [
+                    "data": heartRateData,
+                    "maxHr": maxHr.intValue,
+                    "minHr": minHr.intValue,
+                    "avgHr": avgHr.intValue,
+                    "count": heartRateData.count,
+                    "rangeLimit": rangeLimit
+                ]
+                
+                print("NexRingService: Retrieved \(heartRateData.count) heart rate entries with range limit")
+                print("NexRingService: Heart rate stats - Max: \(maxHr.intValue), Min: \(minHr.intValue), Avg: \(avgHr.intValue)")
+                result(response)
+            })
+            
+        } catch {
+            print("NexRingService: Error querying heart rate data with range: \(error)")
+            result(FlutterError(code: "HEART_RATE_ERROR", message: "Failed to query heart rate data with range", details: error.localizedDescription))
         }
     }
 } 

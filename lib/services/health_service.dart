@@ -684,6 +684,169 @@ class HealthService {
         }
       }
 
+      // Enhanced logging for all retrieved data
+      print('HealthService: === DETAILED DATA RETRIEVAL LOG ===');
+      
+      // Log sleep data details
+      if (sleepData != null) {
+        final sleepList = List<dynamic>.from(sleepData as List);
+        if (sleepList.isNotEmpty) {
+          print('HealthService: Sleep records details:');
+          for (int i = 0; i < sleepList.length && i < 5; i++) {
+            print('  Sleep ${i + 1}: ${sleepList[i]}');
+          }
+        }
+      }
+      
+      // Log heart rate data details
+      if (heartRateData != null) {
+        List<dynamic> hrList = [];
+        if (heartRateData is List) {
+          hrList = List<dynamic>.from(heartRateData);
+        } else if (heartRateData is Map) {
+          final hrData = Map<String, dynamic>.from(heartRateData);
+          hrList = List<dynamic>.from(hrData['data'] as List);
+        }
+        
+        if (hrList.isNotEmpty) {
+          print('HealthService: Heart rate records details:');
+          for (int i = 0; i < hrList.length && i < 5; i++) {
+            print('  HR ${i + 1}: ${hrList[i]}');
+          }
+        }
+      }
+      
+      // Log HRV data details
+      if (hrvData != null) {
+        List<dynamic> hrvList = [];
+        if (hrvData is List) {
+          hrvList = List<dynamic>.from(hrvData);
+        } else if (hrvData is Map) {
+          final hrvResult = Map<String, dynamic>.from(hrvData);
+          hrvList = List<dynamic>.from(hrvResult['data'] as List);
+        }
+        
+        if (hrvList.isNotEmpty) {
+          print('HealthService: HRV records details:');
+          for (int i = 0; i < hrvList.length && i < 5; i++) {
+            print('  HRV ${i + 1}: ${hrvList[i]}');
+          }
+        }
+      }
+      
+      // Log SpO2 data details
+      if (spo2Data != null) {
+        List<dynamic> spo2List = [];
+        if (spo2Data is List) {
+          spo2List = List<dynamic>.from(spo2Data);
+        } else if (spo2Data is Map) {
+          final spo2Result = Map<String, dynamic>.from(spo2Data);
+          spo2List = List<dynamic>.from(spo2Result['data'] as List);
+        }
+        
+        if (spo2List.isNotEmpty) {
+          print('HealthService: SpO2 records details:');
+          for (int i = 0; i < spo2List.length && i < 5; i++) {
+            print('  SpO2 ${i + 1}: ${spo2List[i]}');
+          }
+        }
+      }
+      
+      // Log temperature data details
+      if (tempData != null) {
+        List<dynamic> tempList = [];
+        if (tempData is List) {
+          tempList = List<dynamic>.from(tempData);
+        } else if (tempData is Map) {
+          final tempResult = Map<String, dynamic>.from(tempData);
+          tempList = List<dynamic>.from(tempResult['data'] as List);
+        }
+        
+        if (tempList.isNotEmpty) {
+          print('HealthService: Temperature records details:');
+          for (int i = 0; i < tempList.length && i < 5; i++) {
+            print('  Temp ${i + 1}: ${tempList[i]}');
+          }
+        }
+      }
+      
+      // Log respiratory rate data details
+      if (respData != null) {
+        List<dynamic> respList = [];
+        if (respData is List) {
+          respList = List<dynamic>.from(respData);
+        } else if (respData is Map) {
+          final respResult = Map<String, dynamic>.from(respData);
+          respList = List<dynamic>.from(respResult['data'] as List);
+        }
+        
+        if (respList.isNotEmpty) {
+          print('HealthService: Respiratory records details:');
+          for (int i = 0; i < respList.length && i < 5; i++) {
+            print('  Resp ${i + 1}: ${respList[i]}');
+          }
+        }
+      }
+      
+      // Log steps data details
+      if (stepsData != null) {
+        List<dynamic> stepsList = [];
+        if (stepsData is List) {
+          stepsList = List<dynamic>.from(stepsData);
+        } else if (stepsData is Map) {
+          final stepsResult = Map<String, dynamic>.from(stepsData);
+          stepsList = List<dynamic>.from(stepsResult['data'] as List);
+        }
+        
+        if (stepsList.isNotEmpty) {
+          print('HealthService: Steps records details:');
+          for (int i = 0; i < stepsList.length && i < 5; i++) {
+            print('  Steps ${i + 1}: ${stepsList[i]}');
+          }
+        }
+      }
+
+      // Query heart rate data using SDK method for the last 24 hours
+      print('HealthService: === SDK HEART RATE QUERY ===');
+      final now = DateTime.now();
+      final yesterday = now.subtract(const Duration(days: 1));
+      final beginTs = yesterday.millisecondsSinceEpoch;
+      final endTs = now.millisecondsSinceEpoch;
+      
+      print('HealthService: Querying heart rate data using SDK method for last 24 hours...');
+      print('HealthService: Time range: ${DateTime.fromMillisecondsSinceEpoch(beginTs)} to ${DateTime.fromMillisecondsSinceEpoch(endTs)}');
+      
+      // Use the method channel directly since HealthService doesn't have NexRingService instance
+      final sdkHeartRateResult = await _channel.invokeMethod('queryHeartRateData', {
+        'macAddress': 'EC:EA:05:14:C6:9B', // Use the connected device MAC
+        'beginTs': beginTs,
+        'endTs': endTs,
+        'isDesc': false,
+      });
+      
+      if (sdkHeartRateResult != null) {
+        final sdkHeartRateData = Map<String, dynamic>.from(sdkHeartRateResult);
+        print('HealthService: SDK Heart Rate Query Results:');
+        print('  Count: ${sdkHeartRateData['count']}');
+        print('  Max HR: ${sdkHeartRateData['maxHr']}');
+        print('  Min HR: ${sdkHeartRateData['minHr']}');
+        print('  Avg HR: ${sdkHeartRateData['avgHr']}');
+        
+        final data = sdkHeartRateData['data'] as List?;
+        if (data != null && data.isNotEmpty) {
+          print('  Sample data entries:');
+          for (int i = 0; i < data.length && i < 10; i++) {
+            final entry = data[i] as Map<String, dynamic>;
+            final timestamp = DateTime.fromMillisecondsSinceEpoch(entry['timestamp'] as int);
+            print('    Entry ${i + 1}: HR=${entry['heartRate']}, Time=${timestamp}, SportMode=${entry['isSportMode']}');
+          }
+        }
+      } else {
+        print('HealthService: No heart rate data found using SDK query method');
+      }
+      
+      print('HealthService: === END DETAILED DATA LOG ===');
+
       print('HealthService: All iOS data retrieval completed');
     } catch (e) {
       print('HealthService: Error retrieving iOS data: $e');

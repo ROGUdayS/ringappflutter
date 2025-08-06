@@ -936,6 +936,118 @@ class NexRingService {
     }
   }
 
+  /// Query sleep data using demo app method signature
+  Future<Map<String, dynamic>?> querySleepData({
+    required String macAddress,
+    required String date,
+  }) async {
+    try {
+      print(
+        'NexRingService: Querying sleep data for device: $macAddress, date: $date',
+      );
+
+      final result = await _channel.invokeMethod('querySleepData', {
+        'macAddress': macAddress,
+        'date': date,
+      });
+
+      if (result is Map) {
+        final Map<String, dynamic> convertedMap = {};
+        result.forEach((key, value) {
+          convertedMap[key.toString()] = value;
+        });
+
+        print('NexRingService: Retrieved sleep data: $convertedMap');
+        return convertedMap;
+      }
+
+      print('NexRingService: No sleep data found');
+      return null;
+    } catch (e) {
+      print('NexRingService: Error querying sleep data: $e');
+      return null;
+    }
+  }
+
+  /// Query heart rate data using SDK method
+  Future<Map<String, dynamic>?> queryHeartRateData({
+    required String macAddress,
+    required int beginTs,
+    required int endTs,
+    bool isDesc = false,
+  }) async {
+    try {
+      print(
+        'NexRingService: Querying heart rate data for device: $macAddress, from: $beginTs to: $endTs',
+      );
+
+      final result = await _channel.invokeMethod('queryHeartRateData', {
+        'macAddress': macAddress,
+        'beginTs': beginTs,
+        'endTs': endTs,
+        'isDesc': isDesc,
+      });
+
+      if (result is Map) {
+        final Map<String, dynamic> convertedMap = {};
+        result.forEach((key, value) {
+          convertedMap[key.toString()] = value;
+        });
+
+        print('NexRingService: Retrieved heart rate data: $convertedMap');
+        return convertedMap;
+      }
+
+      print('NexRingService: No heart rate data found');
+      return null;
+    } catch (e) {
+      print('NexRingService: Error querying heart rate data: $e');
+      return null;
+    }
+  }
+
+  /// Query heart rate data with range limit using SDK method
+  Future<Map<String, dynamic>?> queryHeartRateDataWithRange({
+    required String macAddress,
+    required int beginTs,
+    required int endTs,
+    bool rangeLimit = false,
+    bool isDesc = false,
+  }) async {
+    try {
+      print(
+        'NexRingService: Querying heart rate data with range limit for device: $macAddress, from: $beginTs to: $endTs, rangeLimit: $rangeLimit',
+      );
+
+      final result = await _channel
+          .invokeMethod('queryHeartRateDataWithRange', {
+            'macAddress': macAddress,
+            'beginTs': beginTs,
+            'endTs': endTs,
+            'rangeLimit': rangeLimit,
+            'isDesc': isDesc,
+          });
+
+      if (result is Map) {
+        final Map<String, dynamic> convertedMap = {};
+        result.forEach((key, value) {
+          convertedMap[key.toString()] = value;
+        });
+
+        print(
+          'NexRingService: Retrieved heart rate data with range: $convertedMap',
+        );
+        return convertedMap;
+      }
+
+      print('NexRingService: No heart rate data found');
+      return null;
+    } catch (e) {
+      print('NexRingService: Error querying heart rate data with range: $e');
+      return null;
+    }
+  }
+
   /// Get health measurement duration from device
   Future<int?> getHealthMeasurementDuration() async {
     try {
@@ -967,6 +1079,20 @@ class NexRingService {
       return success;
     } catch (e) {
       print('NexRingService: Error setting health measurement duration: $e');
+      return false;
+    }
+  }
+
+  /// Clear all device data
+  Future<bool> clearDeviceData() async {
+    try {
+      print('NexRingService: Clearing all device data...');
+      final result = await _channel.invokeMethod('clearDeviceData');
+      final success = result == true;
+      print('NexRingService: Clear device data result: $success');
+      return success;
+    } catch (e) {
+      print('NexRingService: Error clearing device data: $e');
       return false;
     }
   }

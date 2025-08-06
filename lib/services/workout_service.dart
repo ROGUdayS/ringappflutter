@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/health_data.dart';
 import 'local_storage_service.dart';
+import 'nexring_service.dart';
 
 class WorkoutService {
   static const String _workoutHistoryKey = 'workout_history';
@@ -68,6 +69,100 @@ class WorkoutService {
   Future<List<WorkoutHistory>> getRecentWorkoutHistory(String userId) async {
     final allWorkouts = await getWorkoutHistory(userId);
     return allWorkouts.take(10).toList();
+  }
+
+  /// Fetch workout data from device and process it
+  Future<WorkoutHistory?> fetchAndProcessWorkoutData({
+    required String userId,
+    required String deviceId,
+    required DateTime startTime,
+    required DateTime endTime,
+    required String workoutType,
+    required UserProfile userProfile,
+    int intensity = 1, // Default to moderate intensity
+  }) async {
+    try {
+      print('WorkoutService: Fetching workout data from device...');
+      
+      // Convert timestamps to milliseconds
+      final beginTs = startTime.millisecondsSinceEpoch;
+      final endTs = endTime.millisecondsSinceEpoch;
+      
+      // Fetch heart rate data for the workout period
+      final nexRingService = NexRingService();
+      final heartRateData = await nexRingService.queryHeartRateData(
+        macAddress: deviceId,
+        beginTs: beginTs,
+        endTs: endTs,
+        isDesc: false,
+      );
+      
+      if (heartRateData != null) {
+        print('WorkoutService: Retrieved heart rate data: ${heartRateData['count']} entries');
+        
+        // Extract heart rate statistics
+        final heartRateEntries = heartRateData['data'] as List? ?? [];
+        final maxHr = heartRateData['maxHr'] as int? ?? 0;
+        final minHr = heartRateData['minHr'] as int? ?? 0;
+        final avgHr = heartRateData['avgHr'] as int? ?? 0;
+        
+        // Filter sport mode heart rate data
+        final sportModeHeartRateData = heartRateEntries
+            .where((entry) => entry['isSportMode'] == true)
+            .map((entry) => Map<String, dynamic>.from(entry))
+            .toList();
+        
+        print('WorkoutService: Sport mode heart rate entries: ${sportModeHeartRateData.length}');
+        
+        // Calculate duration in minutes
+        final durationMinutes = endTime.difference(startTime).inMinutes;
+        
+        // For now, use estimated values (these would come from device workout data)
+        final totalSteps = 0; // This would come from device workout data
+        final distance = 0.0; // This would be calculated from steps
+        final calories = 0.0; // This would be calculated from workout type and duration
+        
+        // Create workout history with heart rate data
+        final workout = WorkoutHistory(
+          id: '${startTime.millisecondsSinceEpoch}_${userId}',
+          userId: userId,
+          deviceId: deviceId,
+          startTime: startTime,
+          endTime: endTime,
+          workoutType: workoutType,
+          durationMinutes: durationMinutes,
+          totalSteps: totalSteps,
+          averageHeartRate: avgHr.toDouble(),
+          maxHeartRate: maxHr.toDouble(),
+          minHeartRate: minHr.toDouble(),
+          distance: distance,
+          calories: calories,
+          intensity: intensity,
+          rawData: {
+            'heartRateData': heartRateData,
+            'sportModeHeartRateData': sportModeHeartRateData,
+          },
+          heartRateData: sportModeHeartRateData,
+          createdAt: DateTime.now(),
+        );
+        
+        // Save to local storage
+        await saveWorkoutHistory(workout);
+        
+        print('WorkoutService: Processed workout with heart rate data');
+        print('  Duration: ${workout.durationMinutes} minutes');
+        print('  Heart Rate - Avg: ${workout.averageHeartRate}, Max: ${workout.maxHeartRate}, Min: ${workout.minHeartRate}');
+        print('  Sport Mode HR Entries: ${sportModeHeartRateData.length}');
+        
+        return workout;
+      } else {
+        print('WorkoutService: No heart rate data found for workout period');
+        return null;
+      }
+    } catch (e) {
+      print('WorkoutService: Error fetching workout data: $e');
+      return null;
+    }
   }
 
   /// Process raw workout data from device and create WorkoutHistory

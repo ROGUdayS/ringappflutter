@@ -236,6 +236,7 @@ class WorkoutHistory {
   final int intensity; // 0 (easy), 1 (moderate), 2 (hard)
   final Map<String, dynamic>?
   rawData; // Raw workout data from device (nullable)
+  final List<Map<String, dynamic>>? heartRateData; // Heart rate data during workout
   final DateTime createdAt;
 
   WorkoutHistory({
@@ -254,6 +255,7 @@ class WorkoutHistory {
     required this.calories,
     required this.intensity,
     this.rawData,
+    this.heartRateData,
     required this.createdAt,
   });
 
@@ -274,6 +276,7 @@ class WorkoutHistory {
       'calories': calories,
       'intensity': intensity,
       'rawData': rawData,
+      'heartRateData': heartRateData,
       'createdAt': createdAt.toIso8601String(),
     };
   }
@@ -295,6 +298,9 @@ class WorkoutHistory {
       calories: json['calories'] as double,
       intensity: json['intensity'] as int,
       rawData: json['rawData'] as Map<String, dynamic>?,
+      heartRateData: json['heartRateData'] != null 
+          ? List<Map<String, dynamic>>.from(json['heartRateData'] as List)
+          : null,
       createdAt: DateTime.parse(json['createdAt'] as String),
     );
   }
