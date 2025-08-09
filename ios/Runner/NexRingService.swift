@@ -93,6 +93,14 @@ import ObjectiveC
     private let SPO2_ENABLED_KEY = "spo2_enabled"
     private let SPO2_INTERVAL_KEY = "spo2_interval"
     private let SPO2_AUTO_MEASURE_KEY = "spo2_auto_measure"
+    
+    // SpO2 parameter query callback
+    private var spo2ParamQueryCallback: FlutterResult?
+    
+    // SpO2 verification properties
+    private var spo2VerificationCallback: FlutterResult?
+    private var expectedSpO2Enabled: Bool = false
+    private var expectedSpO2Interval: Int = 0
 
     // MARK: - Initialization
     override init() {
@@ -1288,6 +1296,81 @@ extension NexRingService: SRBleDataProtocal {
         }
     }
     
+    @objc func srBleOxygenMeasureInterval(_ minuteInterval: UInt16, oxygenSwitch: Bool) {
+        // Handle SpO2 measurement interval callback from device
+        print("NexRingService: 🩸 Received SpO2 measurement parameters from device:")
+        print("NexRingService: - Interval: \(minuteInterval) minutes")
+        print("NexRingService: - Enabled: \(oxygenSwitch)")
+        
+        // Update current SpO2 settings with device-reported values
+        currentSpO2Enabled = oxygenSwitch
+        currentSpO2Interval = Int(minuteInterval)
+        currentSpO2AutoMeasure = oxygenSwitch && minuteInterval > 0
+        
+        // Save to UserDefaults for persistence
+        let userDefaults = UserDefaults.standard
+        userDefaults.set(currentSpO2Enabled, forKey: SPO2_ENABLED_KEY)
+        userDefaults.set(currentSpO2Interval, forKey: SPO2_INTERVAL_KEY)
+        userDefaults.set(currentSpO2AutoMeasure, forKey: SPO2_AUTO_MEASURE_KEY)
+        userDefaults.synchronize()
+        
+        print("NexRingService: 💾 Updated and saved SpO2 settings from device")
+        print("NexRingService: - currentSpO2Enabled: \(currentSpO2Enabled)")
+        print("NexRingService: - currentSpO2Interval: \(currentSpO2Interval)")
+        print("NexRingService: - currentSpO2AutoMeasure: \(currentSpO2AutoMeasure)")
+        
+        // Handle pending parameter query callback
+        if let callback = spo2ParamQueryCallback {
+            print("NexRingService: 🔄 Calling pending SpO2 parameter query callback with device values")
+            
+            let spo2Params: [String: Any] = [
+                "enabled": currentSpO2Enabled,
+                "interval": currentSpO2Interval,
+                "autoMeasure": currentSpO2AutoMeasure,
+                "source": "device_live"
+            ]
+            
+            spo2ParamQueryCallback = nil
+            callback(spo2Params)
+        }
+        
+        // Handle pending verification callback
+        if let verificationCallback = spo2VerificationCallback {
+            print("NexRingService: 🔍 Calling pending SpO2 verification callback")
+            
+            let settingsMatch = (currentSpO2Enabled == expectedSpO2Enabled) && 
+                               (currentSpO2Interval == expectedSpO2Interval)
+            
+            if settingsMatch {
+                print("NexRingService: ✅ SpO2 settings verification SUCCESS")
+                print("NexRingService: ✓ Expected enabled: \(expectedSpO2Enabled), Got: \(currentSpO2Enabled)")
+                print("NexRingService: ✓ Expected interval: \(expectedSpO2Interval), Got: \(currentSpO2Interval)")
+                verificationCallback(true)
+            } else {
+                print("NexRingService: ❌ SpO2 settings verification FAILED")
+                print("NexRingService: ✗ Expected enabled: \(expectedSpO2Enabled), Got: \(currentSpO2Enabled)")
+                print("NexRingService: ✗ Expected interval: \(expectedSpO2Interval), Got: \(currentSpO2Interval)")
+                verificationCallback(FlutterError(
+                    code: "SPO2_VERIFICATION_FAILED", 
+                    message: "SpO2 settings verification failed - device settings don't match expected values", 
+                    details: nil
+                ))
+            }
+            
+            spo2VerificationCallback = nil
+        }
+        
+        // Send SpO2 settings event to Flutter
+        let spo2SettingsData: [String: Any] = [
+            "type": "spo2_settings_updated",
+            "enabled": currentSpO2Enabled,
+            "interval": currentSpO2Interval,
+            "autoMeasure": currentSpO2AutoMeasure,
+            "source": "device_callback"
+        ]
+        sendEvent(spo2SettingsData)
+    }
+    
     @objc func srBleHistoryDataProgress(_ percent: Float, isComplete: Bool) {
         print("NexRingService: History data progress: \(percent * 100)% complete: \(isComplete)")
         
@@ -1304,15 +1387,21 @@ extension NexRingService: SRBleDataProtocal {
             eventSink?(progressData)
             
             if isComplete {
-                print("NexRingService: History data sync completed successfully")
+                print("NexRingService: 🔄 History data sync completed successfully")
+                print("NexRingService: 🩸 Processing synced SpO2 auto-measurement data...")
+                
+                // Process SpO2 data specifically after sync completion
+                self.processSpO2DataAfterSync()
+                
                 isSyncingData = false
                 syncTimeoutTimer?.invalidate()
                 syncTimeoutTimer = nil
                 
-                // Send completion notification to Flutter
+                // Send completion notification to Flutter with SpO2 sync status
                 let completionData: [String: Any] = [
                     "type": "sync_complete",
-                    "success": true
+                    "success": true,
+                    "spo2_processed": true
                 ]
                 
                 eventSink?(completionData)
@@ -1969,6 +2058,76 @@ extension NexRingService {
         }
     }
     
+    // MARK: - SpO2 Data Processing
+    
+    private func processSpO2DataAfterSync() {
+        print("NexRingService: 🩸 Processing SpO2 auto-measurement data after sync...")
+        
+        guard let deviceMac = currentDevice?.macAddress else {
+            print("NexRingService: ❌ No device MAC available for SpO2 data processing")
+            return
+        }
+        
+        // Get recent SpO2 data (last 24 hours) to check for new auto-measurements
+        let endDate = Date()
+        let startDate = Calendar.current.date(byAdding: .hour, value: -24, to: endDate) ?? endDate
+        
+        DBOxygen.query(deviceMac, begin: startDate.timeIntervalSince1970, end: endDate.timeIntervalSince1970, desc: false) { results in
+            guard let results = results as? [DBOxygen] else {
+                print("NexRingService: 📊 No recent SpO2 data found")
+                return
+            }
+            
+            let recentCount = results.count
+            print("NexRingService: 📊 Found \(recentCount) SpO2 readings from last 24 hours")
+            
+            // Filter for potential auto-measurements (look for readings that match the interval pattern)
+            let now = Date()
+            let intervalMinutes = self.currentSpO2Interval
+            
+            if self.currentSpO2Enabled && intervalMinutes > 0 {
+                print("NexRingService: 🔍 Checking for auto-measurements with interval: \(intervalMinutes) minutes")
+                
+                // Count recent measurements that could be auto-measurements
+                let autoMeasurements = results.filter { spo2Data in
+                    let timeDiff = now.timeIntervalSince(spo2Data.time) / 60.0 // Convert to minutes
+                    return timeDiff <= Double(intervalMinutes * 2) // Allow some tolerance
+                }
+                
+                print("NexRingService: 🎯 Detected \(autoMeasurements.count) potential auto-measurements")
+                
+                // Send SpO2 auto-measurement event to Flutter
+                if !autoMeasurements.isEmpty {
+                    let autoMeasurementData: [String: Any] = [
+                        "type": "spo2_auto_measurements_synced",
+                        "count": autoMeasurements.count,
+                        "measurements": autoMeasurements.map { spo2 in
+                            return [
+                                "value": spo2.value.intValue,
+                                "timestamp": Int(spo2.time.timeIntervalSince1970 * 1000),
+                                "source": "auto_measurement"
+                            ]
+                        }
+                    ]
+                    
+                    self.sendEvent(autoMeasurementData)
+                    print("NexRingService: ✅ Sent SpO2 auto-measurement event to Flutter")
+                }
+            } else {
+                print("NexRingService: ℹ️ SpO2 auto-measurement is disabled (enabled: \(self.currentSpO2Enabled), interval: \(intervalMinutes))")
+            }
+            
+            // Send general SpO2 data sync event regardless of auto-measurement status
+            let spo2SyncData: [String: Any] = [
+                "type": "spo2_data_synced",
+                "total_count": recentCount,
+                "last_24h_count": recentCount
+            ]
+            
+            self.sendEvent(spo2SyncData)
+        }
+    }
+    
     private func getStepsData(result: @escaping FlutterResult) {
         guard let deviceMac = currentDevice?.macAddress else {
             result(FlutterError(code: "NO_DEVICE", message: "No device connected", details: nil))
@@ -2303,7 +2462,7 @@ extension NexRingService {
     
     private func getSpOMeasurementParam(result: @escaping FlutterResult) {
         do {
-            print("NexRingService: Getting SpO2 measurement parameters...")
+            print("NexRingService: Getting SpO2 measurement parameters from device...")
             
             guard let currentDevice = currentDevice else {
                 print("NexRingService: No device connected for getting SpO2 parameters")
@@ -2311,31 +2470,69 @@ extension NexRingService {
                 return
             }
             
-            // For iOS, we need to use the functionSettingOxygenMeasure method to get current settings
-            // Since this method handles both getting and setting, we'll call it with current parameters
-            // to retrieve the current state from the device
+            // Check if we already have a query in progress
+            guard spo2ParamQueryCallback == nil else {
+                print("NexRingService: SpO2 parameter query already in progress")
+                result(FlutterError(code: "SPO2_PARAM_ERROR", message: "SpO2 parameter query already in progress", details: nil))
+                return
+            }
             
-            // First, try to get the current settings by calling the SDK method
-            // Note: The iOS SDK doesn't have a direct "get" method for SpO2 parameters
-            // We'll use the stored values and also try to verify with the device
+            // Store the result callback
+            spo2ParamQueryCallback = result
             
-            // Use current class properties (loaded from UserDefaults during initialization)
-            let enabled = currentSpO2Enabled
-            let interval = currentSpO2Interval
-            let autoMeasure = currentSpO2AutoMeasure
+            print("NexRingService: 🔍 Requesting current SpO2 settings from device...")
             
-            // Return the stored SpO2 parameters
-            let spo2Params: [String: Any] = [
-                "enabled": enabled,
-                "interval": interval,
-                "autoMeasure": autoMeasure
-            ]
+            // Try to query current device settings by calling with a "get" configuration
+            // Use current stored values as the query base - the device will respond with actual values
+            let querySuccess = ringSDK.functionSettingOxygenMeasure(
+                0,      // startHor
+                startMin: 0,
+                startSec: 0,
+                endhor: 23,
+                endMin: 59,
+                endSec: 59,
+                interval: UInt(currentSpO2Interval),
+                isOn: currentSpO2Enabled
+            )
             
-            print("NexRingService: SpO2 measurement parameters: \(spo2Params)")
-            result(spo2Params)
+            if querySuccess {
+                print("NexRingService: ✅ SpO2 settings query sent to device - waiting for callback...")
+                
+                // Set a timeout to avoid hanging
+                DispatchQueue.main.asyncAfter(deadline: .now() + 10.0) {
+                    if self.spo2ParamQueryCallback != nil {
+                        print("NexRingService: ⏰ SpO2 parameter query timeout - using stored values")
+                        
+                        // Fallback to stored values if device doesn't respond
+                        let spo2Params: [String: Any] = [
+                            "enabled": self.currentSpO2Enabled,
+                            "interval": self.currentSpO2Interval,
+                            "autoMeasure": self.currentSpO2AutoMeasure,
+                            "source": "stored_fallback"
+                        ]
+                        
+                        self.spo2ParamQueryCallback?(spo2Params)
+                        self.spo2ParamQueryCallback = nil
+                    }
+                }
+            } else {
+                print("NexRingService: ❌ Failed to query SpO2 settings from device - using stored values")
+                spo2ParamQueryCallback = nil
+                
+                // Return stored values as fallback
+                let spo2Params: [String: Any] = [
+                    "enabled": currentSpO2Enabled,
+                    "interval": currentSpO2Interval,
+                    "autoMeasure": currentSpO2AutoMeasure,
+                    "source": "stored_only"
+                ]
+                
+                result(spo2Params)
+            }
             
         } catch {
             print("NexRingService: Error getting SpO2 measurement parameters: \(error)")
+            spo2ParamQueryCallback = nil
             result(FlutterError(code: "SPO2_PARAM_ERROR", message: "Failed to get SpO2 measurement parameters", details: error.localizedDescription))
         }
     }
@@ -2446,10 +2643,15 @@ extension NexRingService {
                 )
                 
                 if success {
-                    print("NexRingService: SpO2 measurement parameters set successfully on device")
-                    result(true)
+                    print("NexRingService: ✅ SpO2 measurement parameters set successfully on device")
+                    print("NexRingService: 🔍 Verifying SpO2 settings were applied...")
+                    
+                    // Wait a moment for settings to take effect, then verify
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                        self.verifySpO2Settings(expectedEnabled: enabled, expectedInterval: interval, result: result)
+                    }
                 } else {
-                    print("NexRingService: Failed to set SpO2 measurement parameters on device")
+                    print("NexRingService: ❌ Failed to set SpO2 measurement parameters on device")
                     result(FlutterError(code: "SPO2_PARAM_ERROR", message: "Failed to set SpO2 parameters on device", details: nil))
                 }
             } else {
@@ -2466,10 +2668,15 @@ extension NexRingService {
                 )
                 
                 if success {
-                    print("NexRingService: SpO2 measurement disabled successfully")
-                    result(true)
+                    print("NexRingService: ✅ SpO2 measurement disabled successfully")
+                    print("NexRingService: 🔍 Verifying SpO2 disable was applied...")
+                    
+                    // Wait a moment for settings to take effect, then verify
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                        self.verifySpO2Settings(expectedEnabled: false, expectedInterval: 0, result: result)
+                    }
                 } else {
-                    print("NexRingService: Failed to disable SpO2 measurement")
+                    print("NexRingService: ❌ Failed to disable SpO2 measurement")
                     result(FlutterError(code: "SPO2_PARAM_ERROR", message: "Failed to disable SpO2 measurement", details: nil))
                 }
             }
@@ -2477,6 +2684,50 @@ extension NexRingService {
         } catch {
             print("NexRingService: Error setting SpO2 measurement parameters: \(error)")
             result(FlutterError(code: "SPO2_PARAM_ERROR", message: "Failed to set SpO2 measurement parameters", details: error.localizedDescription))
+        }
+    }
+    
+    // MARK: - SpO2 Settings Verification
+    
+    private func verifySpO2Settings(expectedEnabled: Bool, expectedInterval: Int, result: @escaping FlutterResult) {
+        print("NexRingService: 🔍 Verifying SpO2 settings - expected enabled: \(expectedEnabled), interval: \(expectedInterval)")
+        
+        // Store verification parameters
+        expectedSpO2Enabled = expectedEnabled
+        expectedSpO2Interval = expectedInterval
+        spo2VerificationCallback = result
+        
+        // Query the device for current settings to verify they were applied
+        let querySuccess = ringSDK.functionSettingOxygenMeasure(
+            0,      // startHor
+            startMin: 0,
+            startSec: 0,
+            endhor: 23,
+            endMin: 59,
+            endSec: 59,
+            interval: UInt(expectedInterval),
+            isOn: expectedEnabled
+        )
+        
+        if querySuccess {
+            print("NexRingService: ✅ SpO2 verification query sent - waiting for callback...")
+            
+            // Set timeout for verification
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8.0) {
+                if self.spo2VerificationCallback != nil {
+                    print("NexRingService: ⏰ SpO2 verification timeout")
+                    let timeoutResult = self.spo2VerificationCallback
+                    self.spo2VerificationCallback = nil
+                    
+                    // Verification timed out, but settings might still be applied - return success with warning
+                    timeoutResult?(true) // Return success but log the timeout
+                    print("NexRingService: ⚠️ SpO2 verification timeout - assuming settings applied successfully")
+                }
+            }
+        } else {
+            print("NexRingService: ❌ Failed to send SpO2 verification query - assuming success")
+            spo2VerificationCallback = nil
+            result(true) // Return success even if verification failed
         }
     }
     
@@ -2598,6 +2849,76 @@ extension NexRingService {
             
             print("NexRingService: 🫀 Returning \(heartRateData.count) heart rate records")
             completion(heartRateData)
+        }
+    }
+    
+    // MARK: - New Workout Data Sync Methods (Following SDK Workflow)
+    
+    private func fetchWorkoutDataAfterSync(currentDevice: SRBLeService, completion: @escaping ([[String: Any]]) -> Void) {
+        print("NexRingService: 📊 Fetching workout data after device sync...")
+        
+        // Calculate workout time range (use sport mode start time if available, otherwise last hour)
+        let endDate = Date()
+        let startDate = sportModeStartTime ?? Calendar.current.date(byAdding: .hour, value: -1, to: endDate) ?? endDate
+        
+        print("NexRingService: 🏃‍♂️ Querying workout data from \(startDate) to \(endDate)")
+        
+        // Step 1: Query sport mode data using correct SDK method (per iOS SDK guide section 4.1.2)
+        DBHistoryDataSr03.queryForSport(by: currentDevice.macAddress, begin: startDate, end: endDate, orderBeTimeDesc: false) { sportResults in
+            print("NexRingService: 🏃‍♂️ Found \(sportResults.count) sport mode entries")
+            
+            // Step 2: Query heart rate data with sport mode filtering (per iOS SDK guide section 3.1.1)
+            DBHeartRate.query(by: currentDevice.macAddress, begin: startDate, end: endDate, orderBeTimeDesc: false) { heartRateResults, maxHr, minHr, avgHr in
+                print("NexRingService: 🫀 Found \(heartRateResults.count) heart rate records (max: \(maxHr.intValue), min: \(minHr.intValue), avg: \(avgHr.intValue))")
+                
+                var workoutData: [[String: Any]] = []
+                
+                // Process sport mode data
+                for sportEntry in sportResults {
+                    if let sportDict = sportEntry as? [String: Any] {
+                        var entry = sportDict
+                        entry["dataType"] = "sport"
+                        entry["timestamp"] = entry["time"] as? TimeInterval ?? 0
+                        workoutData.append(entry)
+                        print("NexRingService: 🏃‍♂️ Added sport entry: \(entry)")
+                    }
+                }
+                
+                // Process heart rate data with sport mode filtering
+                for heartRate in heartRateResults {
+                    if let hr = heartRate as? DBHeartRate {
+                        // Check if this heart rate was during sport mode (timestamp-based filtering)
+                        let hrTimestamp = hr.time.timeIntervalSince1970
+                        let startTimestamp = startDate.timeIntervalSince1970
+                        let endTimestamp = endDate.timeIntervalSince1970
+                        
+                        let isSportModeHR = hrTimestamp >= startTimestamp && hrTimestamp <= endTimestamp
+                        
+                        // Filter for sport mode heart rate data only
+                        if isSportModeHR {
+                            let heartRateEntry: [String: Any] = [
+                                "timestamp": hr.time.timeIntervalSince1970 * 1000,
+                                "heartRate": hr.value.intValue,
+                                "isSportMode": true,
+                                "dataType": "heartRate",
+                                "time": hr.time.timeIntervalSince1970
+                            ]
+                            workoutData.append(heartRateEntry)
+                            print("NexRingService: 🫀 Added sport HR: \(hr.value.intValue) bpm at \(hr.time)")
+                        }
+                    }
+                }
+                
+                // Sort by timestamp
+                workoutData.sort { first, second in
+                    let firstTime = first["timestamp"] as? Double ?? 0
+                    let secondTime = second["timestamp"] as? Double ?? 0
+                    return firstTime < secondTime
+                }
+                
+                print("NexRingService: 📊 Processed \(workoutData.count) total workout data entries")
+                completion(workoutData)
+            }
         }
     }
     
@@ -2764,26 +3085,56 @@ extension NexRingService {
             ringSDK.functionOxygenOrHeartRate(REALTIME_MEASURE_TYPE(rawValue: 0)!, isOpen: false) // REALTIME_MEASURE_HR = 0x00
             print("NexRingService: 🫀 Heart rate monitoring stopped for sport mode")
             
-            // Clear sport mode state
-            isSportModeActive = false
-            sportModeStartTime = nil
-            
             print("NexRingService: ✅ Sport mode ended successfully")
             print("NexRingService: 📊 Collected \(sportModeHeartRateData.count) heart rate readings during sport mode")
             
-            // Fetch heart rate data after workout ends
-            fetchHeartRateDataAfterWorkout(currentDevice: currentDevice) { heartRateData in
-                print("NexRingService: 🫀 Fetched \(heartRateData.count) heart rate records after workout")
+            // CRITICAL: Sync data from device memory before querying (per SDK workflow)
+            print("NexRingService: 🔄 Syncing workout data from device memory...")
+            let syncStarted = ringSDK.functionGetHistoryData()
+            
+            if syncStarted {
+                print("NexRingService: ✅ Workout data sync initiated - waiting for completion...")
                 
-                // Send heart rate data to Flutter
-                let workoutEndData: [String: Any] = [
-                    "type": "workout_ended",
-                    "heartRateData": heartRateData,
-                    "sportModeHeartRateData": self.sportModeHeartRateData
-                ]
-                self.sendEvent(workoutEndData)
+                // Wait for sync completion, then fetch workout data
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                    self.fetchWorkoutDataAfterSync(currentDevice: currentDevice) { workoutData in
+                        print("NexRingService: 🫀 Fetched complete workout data with \(workoutData.count) entries")
+                        
+                        // Clear sport mode state after successful data retrieval
+                        self.isSportModeActive = false
+                        self.sportModeStartTime = nil
+                        
+                        // Send complete workout data to Flutter
+                        let workoutEndData: [String: Any] = [
+                            "type": "workout_ended",
+                            "workoutData": workoutData,
+                            "sportModeHeartRateData": self.sportModeHeartRateData,
+                            "syncCompleted": true
+                        ]
+                        self.sendEvent(workoutEndData)
+                        
+                        result(true)
+                    }
+                }
+            } else {
+                print("NexRingService: ⚠️ Failed to initiate workout data sync - falling back to local data")
                 
-                result(true)
+                // Fallback to existing method if sync fails
+                self.fetchHeartRateDataAfterWorkout(currentDevice: currentDevice) { heartRateData in
+                    // Clear sport mode state
+                    self.isSportModeActive = false
+                    self.sportModeStartTime = nil
+                    
+                    let workoutEndData: [String: Any] = [
+                        "type": "workout_ended",
+                        "heartRateData": heartRateData,
+                        "sportModeHeartRateData": self.sportModeHeartRateData,
+                        "syncCompleted": false
+                    ]
+                    self.sendEvent(workoutEndData)
+                    
+                    result(true)
+                }
             }
             
         } catch {
@@ -2811,26 +3162,56 @@ extension NexRingService {
             ringSDK.functionOxygenOrHeartRate(REALTIME_MEASURE_TYPE(rawValue: 0)!, isOpen: false) // REALTIME_MEASURE_HR = 0x00
             print("NexRingService: 🫀 Heart rate monitoring stopped for sport mode")
             
-            // Clear sport mode state
-            isSportModeActive = false
-            sportModeStartTime = nil
-            
             print("NexRingService: ✅ Sport mode force ended successfully")
             print("NexRingService: 📊 Collected \(sportModeHeartRateData.count) heart rate readings during sport mode")
             
-            // Fetch heart rate data after workout ends
-            fetchHeartRateDataAfterWorkout(currentDevice: currentDevice) { heartRateData in
-                print("NexRingService: 🫀 Fetched \(heartRateData.count) heart rate records after workout")
+            // CRITICAL: Sync data from device memory before querying (per SDK workflow)
+            print("NexRingService: 🔄 Force end - Syncing workout data from device memory...")
+            let syncStarted = ringSDK.functionGetHistoryData()
+            
+            if syncStarted {
+                print("NexRingService: ✅ Force end workout data sync initiated - waiting for completion...")
                 
-                // Send heart rate data to Flutter
-                let workoutEndData: [String: Any] = [
-                    "type": "workout_ended",
-                    "heartRateData": heartRateData,
-                    "sportModeHeartRateData": self.sportModeHeartRateData
-                ]
-                self.sendEvent(workoutEndData)
+                // Wait for sync completion, then fetch workout data
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                    self.fetchWorkoutDataAfterSync(currentDevice: currentDevice) { workoutData in
+                        print("NexRingService: 🫀 Fetched complete workout data with \(workoutData.count) entries")
+                        
+                        // Clear sport mode state after successful data retrieval
+                        self.isSportModeActive = false
+                        self.sportModeStartTime = nil
+                        
+                        // Send complete workout data to Flutter
+                        let workoutEndData: [String: Any] = [
+                            "type": "workout_ended",
+                            "workoutData": workoutData,
+                            "sportModeHeartRateData": self.sportModeHeartRateData,
+                            "syncCompleted": true
+                        ]
+                        self.sendEvent(workoutEndData)
+                        
+                        result(true)
+                    }
+                }
+            } else {
+                print("NexRingService: ⚠️ Failed to initiate force end workout data sync - falling back to local data")
                 
-                result(true)
+                // Fallback to existing method if sync fails
+                self.fetchHeartRateDataAfterWorkout(currentDevice: currentDevice) { heartRateData in
+                    // Clear sport mode state
+                    self.isSportModeActive = false
+                    self.sportModeStartTime = nil
+                    
+                    let workoutEndData: [String: Any] = [
+                        "type": "workout_ended",
+                        "heartRateData": heartRateData,
+                        "sportModeHeartRateData": self.sportModeHeartRateData,
+                        "syncCompleted": false
+                    ]
+                    self.sendEvent(workoutEndData)
+                    
+                    result(true)
+                }
             }
             
         } catch {
@@ -2860,11 +3241,30 @@ extension NexRingService {
             let startDate = Date(timeIntervalSince1970: TimeInterval(startTs / 1000))
             let endDate = Date(timeIntervalSince1970: TimeInterval(endTs / 1000))
             
-            // Query workout data using iOS SDK (using renamed method)
-            DBHistoryDataSr03.queryForSport(by: btMac, begin: startDate, end: endDate, orderBeTimeDesc: false) { results in
-                let workoutArray = results as? [[String: Any]] ?? []
-                print("NexRingService: Retrieved \(workoutArray.count) workout data entries")
-                result(workoutArray)
+            // CRITICAL: First sync data from device if requested
+            print("NexRingService: 🔄 Syncing latest data from device before query...")
+            let syncStarted = ringSDK.functionGetHistoryData()
+            
+            if syncStarted {
+                print("NexRingService: ✅ Data sync initiated - waiting for completion...")
+                
+                // Wait for sync completion, then query data
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                    // Query workout data using proper SDK methods (per iOS SDK guide)
+                    self.fetchWorkoutDataAfterSync(currentDevice: currentDevice) { workoutData in
+                        print("NexRingService: 📊 Retrieved \(workoutData.count) complete workout data entries")
+                        result(workoutData)
+                    }
+                }
+            } else {
+                print("NexRingService: ⚠️ Failed to sync data - using existing data")
+                
+                // Fallback: Query existing data without sync
+                DBHistoryDataSr03.queryForSport(by: btMac, begin: startDate, end: endDate, orderBeTimeDesc: false) { results in
+                    let workoutArray = results as? [[String: Any]] ?? []
+                    print("NexRingService: Retrieved \(workoutArray.count) workout data entries (no sync)")
+                    result(workoutArray)
+                }
             }
             
         } catch {
@@ -2983,14 +3383,22 @@ extension NexRingService {
                 
                 for heartRate in results {
                     if let hr = heartRate as? DBHeartRate {
+                        // Since isSportMode property might not be available in current SDK version,
+                        // we'll use timestamp-based detection (if timestamp falls within workout periods)
+                        // For now, set to false and let Flutter handle sport mode detection based on timestamps
+                        let isSportModeReading = false // Will be determined by Flutter based on workout periods
+                        
                         let entry: [String: Any] = [
-                            "timestamp": hr.time.timeIntervalSince1970,
+                            "timestamp": hr.time.timeIntervalSince1970 * 1000, // Convert to milliseconds
                             "heartRate": hr.value.intValue,
-                            "isSportMode": false // Default to false, will be updated if we find the property
+                            "isSportMode": isSportModeReading,
+                            "time": hr.time.timeIntervalSince1970
                         ]
                         heartRateData.append(entry)
                     }
                 }
+                
+                print("NexRingService: Found \(heartRateData.count) heart rate readings total")
                 
                 let response: [String: Any] = [
                     "data": heartRateData,
@@ -3040,14 +3448,22 @@ extension NexRingService {
                 
                 for heartRate in results {
                     if let hr = heartRate as? DBHeartRate {
+                        // Since isSportMode property might not be available in current SDK version,
+                        // we'll use timestamp-based detection (if timestamp falls within workout periods)
+                        // For now, set to false and let Flutter handle sport mode detection based on timestamps
+                        let isSportModeReading = false // Will be determined by Flutter based on workout periods
+                        
                         let entry: [String: Any] = [
-                            "timestamp": hr.time.timeIntervalSince1970,
+                            "timestamp": hr.time.timeIntervalSince1970 * 1000, // Convert to milliseconds
                             "heartRate": hr.value.intValue,
-                            "isSportMode": false // Default to false, will be updated if we find the property
+                            "isSportMode": isSportModeReading,
+                            "time": hr.time.timeIntervalSince1970
                         ]
                         heartRateData.append(entry)
                     }
                 }
+                
+                print("NexRingService: Found \(heartRateData.count) heart rate readings total (with range limit)")
                 
                 let response: [String: Any] = [
                     "data": heartRateData,

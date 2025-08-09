@@ -71,7 +71,7 @@ class WorkoutService {
     return allWorkouts.take(10).toList();
   }
 
-  /// Fetch workout data from device and process it
+  /// Fetch complete workout data from device and process it (preferred method)
   Future<WorkoutHistory?> fetchAndProcessWorkoutData({
     required String userId,
     required String deviceId,
@@ -82,85 +82,258 @@ class WorkoutService {
     int intensity = 1, // Default to moderate intensity
   }) async {
     try {
-      print('WorkoutService: Fetching workout data from device...');
+      print('WorkoutService: Fetching complete workout data from device...');
       
       // Convert timestamps to milliseconds
       final beginTs = startTime.millisecondsSinceEpoch;
       final endTs = endTime.millisecondsSinceEpoch;
       
-      // Fetch heart rate data for the workout period
       final nexRingService = NexRingService();
-      final heartRateData = await nexRingService.queryHeartRateData(
-        macAddress: deviceId,
-        beginTs: beginTs,
+      
+      // Step 1: Try to get complete workout data first (includes steps, HR timeline, etc.)
+      print('WorkoutService: Step 1 - Attempting to get complete workout data from device...');
+      final workoutData = await nexRingService.getWorkoutData(
+        btMac: deviceId,
+        startTs: beginTs,
         endTs: endTs,
-        isDesc: false,
       );
       
-      if (heartRateData != null) {
-        print('WorkoutService: Retrieved heart rate data: ${heartRateData['count']} entries');
+      if (workoutData != null && workoutData.isNotEmpty) {
+        print('WorkoutService: SUCCESS! Retrieved complete workout data with ${workoutData.length} entries');
         
-        // Extract heart rate statistics
-        final heartRateEntries = heartRateData['data'] as List? ?? [];
-        final maxHr = heartRateData['maxHr'] as int? ?? 0;
-        final minHr = heartRateData['minHr'] as int? ?? 0;
-        final avgHr = heartRateData['avgHr'] as int? ?? 0;
-        
-        // Filter sport mode heart rate data
-        final sportModeHeartRateData = heartRateEntries
-            .where((entry) => entry['isSportMode'] == true)
-            .map((entry) => Map<String, dynamic>.from(entry))
-            .toList();
-        
-        print('WorkoutService: Sport mode heart rate entries: ${sportModeHeartRateData.length}');
-        
-        // Calculate duration in minutes
-        final durationMinutes = endTime.difference(startTime).inMinutes;
-        
-        // For now, use estimated values (these would come from device workout data)
-        final totalSteps = 0; // This would come from device workout data
-        final distance = 0.0; // This would be calculated from steps
-        final calories = 0.0; // This would be calculated from workout type and duration
-        
-        // Create workout history with heart rate data
-        final workout = WorkoutHistory(
-          id: '${startTime.millisecondsSinceEpoch}_${userId}',
+        // Process the complete workout data (includes heart rate timeline, steps, etc.)
+        return await _processCompleteWorkoutData(
           userId: userId,
           deviceId: deviceId,
           startTime: startTime,
           endTime: endTime,
           workoutType: workoutType,
-          durationMinutes: durationMinutes,
-          totalSteps: totalSteps,
-          averageHeartRate: avgHr.toDouble(),
-          maxHeartRate: maxHr.toDouble(),
-          minHeartRate: minHr.toDouble(),
-          distance: distance,
-          calories: calories,
+          workoutData: workoutData as List<dynamic>,
+          userProfile: userProfile,
           intensity: intensity,
-          rawData: {
-            'heartRateData': heartRateData,
-            'sportModeHeartRateData': sportModeHeartRateData,
-          },
-          heartRateData: sportModeHeartRateData,
-          createdAt: DateTime.now(),
+        );
+      } else {
+        print('WorkoutService: No complete workout data found, falling back to heart rate query...');
+        
+        // Step 2: Fallback to heart rate query if no complete workout data
+        final heartRateData = await nexRingService.queryHeartRateData(
+          macAddress: deviceId,
+          beginTs: beginTs,
+          endTs: endTs,
+          isDesc: false,
         );
         
-        // Save to local storage
-        await saveWorkoutHistory(workout);
-        
-        print('WorkoutService: Processed workout with heart rate data');
-        print('  Duration: ${workout.durationMinutes} minutes');
-        print('  Heart Rate - Avg: ${workout.averageHeartRate}, Max: ${workout.maxHeartRate}, Min: ${workout.minHeartRate}');
-        print('  Sport Mode HR Entries: ${sportModeHeartRateData.length}');
-        
-        return workout;
-      } else {
-        print('WorkoutService: No heart rate data found for workout period');
-        return null;
+        if (heartRateData != null) {
+          print('WorkoutService: Fallback - Retrieved heart rate data: ${heartRateData['count']} entries');
+          
+          return await _processHeartRateOnlyData(
+            userId: userId,
+            deviceId: deviceId,
+            startTime: startTime,
+            endTime: endTime,
+            workoutType: workoutType,
+            heartRateData: heartRateData,
+            userProfile: userProfile,
+            intensity: intensity,
+          );
+        } else {
+          print('WorkoutService: No workout data available from device');
+          return null;
+        }
       }
     } catch (e) {
       print('WorkoutService: Error fetching workout data: $e');
+      return null;
+    }
+  }
+  
+  /// Process complete workout data from device (preferred)
+  Future<WorkoutHistory?> _processCompleteWorkoutData({
+    required String userId,
+    required String deviceId,
+    required DateTime startTime,
+    required DateTime endTime,
+    required String workoutType,
+    required List<dynamic> workoutData,
+    required UserProfile userProfile,
+    int intensity = 1,
+  }) async {
+    try {
+      print('WorkoutService: Processing complete workout data with ${workoutData.length} entries');
+      
+      // Separate heart rate entries and sport entries
+      final heartRateEntries = <Map<String, dynamic>>[];
+      final sportEntries = <Map<String, dynamic>>[];
+      
+      for (final entry in workoutData) {
+        final entryMap = entry as Map<String, dynamic>;
+        final dataType = entryMap['dataType'] as String?;
+        
+        if (dataType == 'heartRate') {
+          heartRateEntries.add(entryMap);
+        } else if (dataType == 'sport') {
+          sportEntries.add(entryMap);
+        }
+      }
+      
+      print('WorkoutService: Found ${heartRateEntries.length} heart rate entries and ${sportEntries.length} sport entries');
+      
+      // Calculate heart rate statistics
+      double avgHr = 0.0, maxHr = 0.0, minHr = 200.0;
+      if (heartRateEntries.isNotEmpty) {
+        final heartRates = heartRateEntries.map((e) => (e['heartRate'] as num).toDouble()).toList();
+        avgHr = heartRates.reduce((a, b) => a + b) / heartRates.length;
+        maxHr = heartRates.reduce((a, b) => a > b ? a : b);
+        minHr = heartRates.reduce((a, b) => a < b ? a : b);
+      }
+      
+      // Extract total steps from the latest sport entry or calculate from data
+      int totalSteps = 0;
+      if (sportEntries.isNotEmpty) {
+        final lastEntry = sportEntries.last;
+        totalSteps = (lastEntry['steps'] as int?) ?? 0;
+      }
+      
+      // Calculate duration in minutes
+      final durationMinutes = endTime.difference(startTime).inMinutes;
+      
+      // Calculate distance and calories using user profile
+      double distance = 0.0;
+      double calories = 0.0;
+      
+      if (userProfile.height != null && userProfile.weight != null) {
+        distance = WorkoutHistory.calculateDistance(totalSteps, userProfile.height!);
+        
+        final durationHours = durationMinutes / 60.0;
+        calories = WorkoutHistory.calculateCalories(
+          workoutType: workoutType,
+          weightKg: userProfile.weight!,
+          durationHours: durationHours,
+          steps: totalSteps,
+          heightCm: userProfile.height!,
+          intensity: intensity,
+        );
+      }
+      
+      // Create workout history with complete data
+      final workout = WorkoutHistory(
+        id: '${startTime.millisecondsSinceEpoch}_${userId}',
+        userId: userId,
+        deviceId: deviceId,
+        startTime: startTime,
+        endTime: endTime,
+        workoutType: workoutType,
+        durationMinutes: durationMinutes,
+        totalSteps: totalSteps,
+        averageHeartRate: avgHr,
+        maxHeartRate: maxHr,
+        minHeartRate: minHr,
+        distance: distance,
+        calories: calories,
+        intensity: intensity,
+        rawData: {
+          'completeWorkoutData': workoutData,
+          'heartRateEntries': heartRateEntries,
+          'sportEntries': sportEntries,
+        },
+        heartRateData: heartRateEntries,
+        createdAt: DateTime.now(),
+      );
+      
+      await saveWorkoutHistory(workout);
+      
+      print('WorkoutService: ✅ Processed complete workout data successfully:');
+      print('  Duration: ${workout.durationMinutes} min, Steps: ${workout.totalSteps}');
+      print('  HR: avg=${workout.averageHeartRate.toInt()}, max=${workout.maxHeartRate.toInt()}, min=${workout.minHeartRate.toInt()}');
+      print('  Distance: ${workout.formattedDistance}, Calories: ${workout.calories.toStringAsFixed(1)}');
+      print('  Device data entries: ${heartRateEntries.length} HR, ${sportEntries.length} sport');
+      
+      return workout;
+    } catch (e) {
+      print('WorkoutService: Error processing complete workout data: $e');
+      return null;
+    }
+  }
+  
+  /// Process heart rate only data (fallback)
+  Future<WorkoutHistory?> _processHeartRateOnlyData({
+    required String userId,
+    required String deviceId,
+    required DateTime startTime,
+    required DateTime endTime,
+    required String workoutType,
+    required Map<String, dynamic> heartRateData,
+    required UserProfile userProfile,
+    int intensity = 1,
+  }) async {
+    try {
+      // Extract heart rate statistics
+      final heartRateEntries = heartRateData['data'] as List? ?? [];
+      final maxHr = heartRateData['maxHr'] as int? ?? 0;
+      final minHr = heartRateData['minHr'] as int? ?? 0;
+      final avgHr = heartRateData['avgHr'] as int? ?? 0;
+      
+      // Filter sport mode heart rate data
+      final sportModeHeartRateData = heartRateEntries
+          .where((entry) => entry['isSportMode'] == true)
+          .map((entry) => Map<String, dynamic>.from(entry))
+          .toList();
+      
+      print('WorkoutService: ⚠️ Fallback - Processing heart rate only data (${sportModeHeartRateData.length} sport mode entries)');
+      
+      final durationMinutes = endTime.difference(startTime).inMinutes;
+      
+      // Since we don't have device workout data, estimate values
+      // This is a fallback scenario
+      final estimatedSteps = (durationMinutes * 100).clamp(0, 10000); // Rough estimate
+      final distance = userProfile.height != null 
+          ? WorkoutHistory.calculateDistance(estimatedSteps, userProfile.height!)
+          : 0.0;
+      final calories = userProfile.weight != null && userProfile.height != null
+          ? calculateCaloriesByWorkoutType(
+              workoutType: workoutType,
+              weightKg: userProfile.weight!,
+              durationHours: durationMinutes / 60.0,
+              steps: estimatedSteps,
+              heightCm: userProfile.height!,
+              intensity: intensity,
+            )
+          : 0.0;
+      
+      final workout = WorkoutHistory(
+        id: '${startTime.millisecondsSinceEpoch}_${userId}',
+        userId: userId,
+        deviceId: deviceId,
+        startTime: startTime,
+        endTime: endTime,
+        workoutType: workoutType,
+        durationMinutes: durationMinutes,
+        totalSteps: estimatedSteps,
+        averageHeartRate: avgHr.toDouble(),
+        maxHeartRate: maxHr.toDouble(),
+        minHeartRate: minHr.toDouble(),
+        distance: distance,
+        calories: calories,
+        intensity: intensity,
+        rawData: {
+          'heartRateData': heartRateData,
+          'sportModeHeartRateData': sportModeHeartRateData,
+          'isEstimated': true, // Flag to indicate this is estimated data
+        },
+        heartRateData: sportModeHeartRateData,
+        createdAt: DateTime.now(),
+      );
+      
+      await saveWorkoutHistory(workout);
+      
+      print('WorkoutService: ⚠️ Processed fallback heart rate data (estimated steps/calories)');
+      print('  Duration: ${workout.durationMinutes} min, Steps: ${workout.totalSteps} (est)');
+      print('  HR: avg=${workout.averageHeartRate.toInt()}, max=${workout.maxHeartRate.toInt()}, min=${workout.minHeartRate.toInt()}');
+      print('  Sport Mode HR Entries: ${sportModeHeartRateData.length}');
+      
+      return workout;
+    } catch (e) {
+      print('WorkoutService: Error processing heart rate only data: $e');
       return null;
     }
   }
@@ -190,7 +363,6 @@ class WorkoutService {
       int totalSteps = 0;
       if (workoutData.isNotEmpty) {
         final lastEntry = workoutData.last as Map<String, dynamic>;
-        final firstEntry = workoutData.first as Map<String, dynamic>;
         totalSteps = (lastEntry['steps'] as int?) ?? 0;
       }
 
@@ -215,7 +387,7 @@ class WorkoutService {
 
         // Calculate calories using SDK formula based on workout type
         final durationHours = durationMinutes / 60.0;
-        calories = calculateCaloriesByWorkoutType(
+        calories = WorkoutHistory.calculateCalories(
           workoutType: workoutType,
           weightKg: userProfile.weight!,
           durationHours: durationHours,

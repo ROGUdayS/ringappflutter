@@ -2142,19 +2142,82 @@ class _WorkoutScreenState extends State<WorkoutScreen>
                               color: const Color.fromARGB(255, 30, 30, 40),
                               borderRadius: BorderRadius.circular(8),
                             ),
-                            child: SingleChildScrollView(
-                              child: Column(
-                                children: workout.heartRateData!.take(10).map((
-                                  entry,
-                                ) {
-                                  final timestamp =
-                                      DateTime.fromMillisecondsSinceEpoch(
-                                        entry['timestamp'] as int,
-                                      );
-                                  return Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 2,
+                            child: SizedBox(
+                              height: 200, // Fixed height for scrolling
+                              child: SingleChildScrollView(
+                                child: Column(
+                                  children: [
+                                    // Show data source indicator
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 4,
+                                      ),
+                                      margin: const EdgeInsets.only(bottom: 8),
+                                      decoration: BoxDecoration(
+                                        color: workout.rawData != null 
+                                          ? Colors.green.withValues(alpha: 0.2)
+                                          : Colors.orange.withValues(alpha: 0.2),
+                                        borderRadius: BorderRadius.circular(4),
+                                        border: Border.all(
+                                          color: workout.rawData != null 
+                                            ? Colors.green
+                                            : Colors.orange,
+                                          width: 1,
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            workout.rawData != null 
+                                              ? Icons.bluetooth_connected
+                                              : Icons.calculate,
+                                            size: 12,
+                                            color: workout.rawData != null 
+                                              ? Colors.green
+                                              : Colors.orange,
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            workout.rawData != null 
+                                              ? 'Device Data (${workout.heartRateData?.length ?? 0} readings)'
+                                              : 'Estimated Data',
+                                            style: const TextStyle(
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
                                     ),
+                                    // Heart rate progression chart
+                                    if (workout.heartRateData!.length > 1) ...[
+                                      const SizedBox(height: 8),
+                                      Text(
+                                        'Heart Rate Timeline',
+                                        style: TextStyle(
+                                          color: Colors.grey[300],
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      _buildHeartRateChart(workout.heartRateData!),
+                                      const SizedBox(height: 12),
+                                    ],
+                                    // Show ALL heart rate data (not just first 10)
+                                    ...workout.heartRateData!.map((
+                                      entry,
+                                    ) {
+                                      final timestamp =
+                                          DateTime.fromMillisecondsSinceEpoch(
+                                            entry['timestamp'] as int,
+                                          );
+                                      return Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 2,
+                                        ),
                                     child: Row(
                                       mainAxisAlignment:
                                           MainAxisAlignment.spaceBetween,
@@ -2177,6 +2240,8 @@ class _WorkoutScreenState extends State<WorkoutScreen>
                                     ),
                                   );
                                 }).toList(),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
@@ -2412,4 +2477,117 @@ class _WorkoutScreenState extends State<WorkoutScreen>
       print('WorkoutScreen: Error checking stuck workout: $e');
     }
   }
+
+  Widget _buildHeartRateChart(List<Map<String, dynamic>> heartRateData) {
+    if (heartRateData.isEmpty) return const SizedBox();
+
+    // Calculate chart dimensions and scaling
+    final double chartWidth = 280;
+    final double chartHeight = 60;
+    final double padding = 10;
+
+    // Find min/max heart rate for scaling
+    final heartRates = heartRateData.map((e) => (e['heartRate'] as num).toDouble()).toList();
+    final minHr = heartRates.reduce((a, b) => a < b ? a : b);
+    final maxHr = heartRates.reduce((a, b) => a > b ? a : b);
+
+    return Container(
+      height: chartHeight + (padding * 2),
+      width: chartWidth + (padding * 2),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.3),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.grey[800]!, width: 1),
+      ),
+      child: CustomPaint(
+        painter: _HeartRateChartPainter(
+          heartRateData: heartRateData,
+          minHr: minHr,
+          maxHr: maxHr,
+          chartWidth: chartWidth,
+          chartHeight: chartHeight,
+          padding: padding,
+        ),
+        child: Container(),
+      ),
+    );
+  }
+}
+
+class _HeartRateChartPainter extends CustomPainter {
+  final List<Map<String, dynamic>> heartRateData;
+  final double minHr;
+  final double maxHr;
+  final double chartWidth;
+  final double chartHeight;
+  final double padding;
+
+  _HeartRateChartPainter({
+    required this.heartRateData,
+    required this.minHr,
+    required this.maxHr,
+    required this.chartWidth,
+    required this.chartHeight,
+    required this.padding,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (heartRateData.isEmpty) return;
+
+    final paint = Paint()
+      ..color = Colors.red
+      ..strokeWidth = 2
+      ..style = PaintingStyle.stroke;
+
+    final pointPaint = Paint()
+      ..color = Colors.red
+      ..style = PaintingStyle.fill;
+
+    final path = Path();
+    final hrRange = maxHr - minHr > 0 ? maxHr - minHr : 1;
+
+    for (int i = 0; i < heartRateData.length; i++) {
+      final hr = (heartRateData[i]['heartRate'] as num).toDouble();
+      final x = padding + (i / (heartRateData.length - 1)) * chartWidth;
+      final y = padding + chartHeight - ((hr - minHr) / hrRange) * chartHeight;
+
+      if (i == 0) {
+        path.moveTo(x, y);
+      } else {
+        path.lineTo(x, y);
+      }
+
+      // Draw point
+      canvas.drawCircle(Offset(x, y), 2, pointPaint);
+    }
+
+    // Draw the heart rate line
+    canvas.drawPath(path, paint);
+
+    // Draw labels
+    final textPainter = TextPainter(
+      textAlign: TextAlign.center,
+      textDirection: TextDirection.ltr,
+    );
+
+    // Min HR label
+    textPainter.text = TextSpan(
+      text: '${minHr.round()}',
+      style: const TextStyle(color: Colors.grey, fontSize: 10),
+    );
+    textPainter.layout();
+    textPainter.paint(canvas, Offset(padding - 5, padding + chartHeight - 5));
+
+    // Max HR label
+    textPainter.text = TextSpan(
+      text: '${maxHr.round()}',
+      style: const TextStyle(color: Colors.grey, fontSize: 10),
+    );
+    textPainter.layout();
+    textPainter.paint(canvas, Offset(padding - 5, padding - 5));
+  }
+
+  @override
+  bool shouldRepaint(CustomPainter oldDelegate) => false;
 }

@@ -3818,6 +3818,9 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                             println("BluetoothPlugin: All data has been downloaded from device")
                             syncCompleted = true
                             
+                            // Process SpO2 data after comprehensive sync
+                            processSpO2DataAfterSync()
+                            
                             mainHandler.post {
                                 // After sync completes, retrieve additional data and send to Flutter
                                 if (!retrieveDataInProgress && !hasRepliedToSync) {
@@ -4548,6 +4551,8 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                         }
                         LOAD_DATA_STATE_COMPLETED -> {
                             println("BluetoothPlugin: Data sync completed")
+                            // Process SpO2 data specifically after sync
+                            processSpO2DataAfterSync()
                             // Retrieve and send all data to Flutter after automatic sync
                             retrieveAndSendAllDataToFlutterAfterSync()
                             println("BluetoothPlugin: Data sync workflow completed successfully")
@@ -5048,27 +5053,31 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                             println("BluetoothPlugin: SpO2 measurement has been disabled on device")
                         }
                         
-                        // Verify the settings were actually saved by reading them back after a short delay
-                        mainHandler.postDelayed({
-                            try {
-                                println("BluetoothPlugin: Verifying SpO2 settings after save...")
-                                NexRingManager.get().settingsApi().getSpoMeasurementParam { verificationPair ->
-                                    val verifiedEnabled = verificationPair.first
-                                    val verifiedInterval = verificationPair.second
-                                    println("BluetoothPlugin: Verification - enabled: $verifiedEnabled, interval: $verifiedInterval")
-                                    
-                                    if (verifiedEnabled == enabled && verifiedInterval == validInterval) {
-                                        println("BluetoothPlugin: SpO2 settings verification successful")
-                                    } else {
-                                        println("BluetoothPlugin: WARNING - SpO2 settings verification failed!")
-                                        println("BluetoothPlugin: Expected - enabled: $enabled, interval: $validInterval")
-                                        println("BluetoothPlugin: Got - enabled: $verifiedEnabled, interval: $verifiedInterval")
-                                    }
-                                }
-                            } catch (e: Exception) {
-                                println("BluetoothPlugin: Error verifying SpO2 settings: ${e.message}")
+                        // Enhanced verification with retry logic
+                        verifySpO2SettingsWithRetry(enabled, validInterval, 0) { verificationSuccess ->
+                            if (verificationSuccess) {
+                                println("BluetoothPlugin: ✅ SpO2 settings verification completed successfully")
+                                
+                                // Send success event to Flutter via nexring_events channel
+                                sendNexRingEvent(mapOf(
+                                    "type" to "spo2_settings_verified",
+                                    "enabled" to enabled,
+                                    "interval" to validInterval,
+                                    "autoMeasure" to autoMeasure,
+                                    "verification" to "success"
+                                ))
+                            } else {
+                                println("BluetoothPlugin: ⚠️ SpO2 settings verification failed after retries")
+                                
+                                // Send warning event to Flutter
+                                sendNexRingEvent(mapOf(
+                                    "type" to "spo2_settings_verification_warning",
+                                    "enabled" to enabled,
+                                    "interval" to validInterval,
+                                    "message" to "Settings applied but verification failed"
+                                ))
                             }
-                        }, 1000) // Increased delay to 1 second for better verification
+                        }
                         
                         // Send event to Flutter via nexring_events channel
                         sendNexRingEvent(mapOf(
@@ -5091,6 +5100,122 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             println("BluetoothPlugin: Error setting SpO2 measurement parameters: ${e.message}")
             result.error("SPO2_PARAM_ERROR", "Failed to set SpO2 measurement parameters", e.message)
         }
+    }
+    
+    // Enhanced SpO2 settings verification with retry logic
+    private fun verifySpO2SettingsWithRetry(expectedEnabled: Boolean, expectedInterval: Int, retryCount: Int, callback: (Boolean) -> Unit) {
+        val maxRetries = 3
+        val delayMs = (retryCount + 1) * 1500L // Increasing delay: 1.5s, 3s, 4.5s
+        
+        println("BluetoothPlugin: 🔍 Verifying SpO2 settings (attempt ${retryCount + 1}/$maxRetries)...")
+        println("BluetoothPlugin: Expected - enabled: $expectedEnabled, interval: $expectedInterval")
+        
+        mainHandler.postDelayed({
+            try {
+                NexRingManager.get().settingsApi().getSpoMeasurementParam { verificationPair ->
+                    val verifiedEnabled = verificationPair.first
+                    val verifiedInterval = verificationPair.second
+                    
+                    println("BluetoothPlugin: Verification result - enabled: $verifiedEnabled, interval: $verifiedInterval")
+                    
+                    val settingsMatch = (verifiedEnabled == expectedEnabled) && (verifiedInterval == expectedInterval)
+                    
+                    if (settingsMatch) {
+                        println("BluetoothPlugin: ✅ SpO2 settings verification SUCCESS (attempt ${retryCount + 1})")
+                        callback(true)
+                    } else {
+                        println("BluetoothPlugin: ❌ SpO2 settings verification MISMATCH (attempt ${retryCount + 1})")
+                        println("BluetoothPlugin: Expected - enabled: $expectedEnabled, interval: $expectedInterval")
+                        println("BluetoothPlugin: Got - enabled: $verifiedEnabled, interval: $verifiedInterval")
+                        
+                        if (retryCount < maxRetries - 1) {
+                            println("BluetoothPlugin: 🔄 Retrying verification in ${delayMs}ms...")
+                            verifySpO2SettingsWithRetry(expectedEnabled, expectedInterval, retryCount + 1, callback)
+                        } else {
+                            println("BluetoothPlugin: ⚠️ SpO2 settings verification FAILED after $maxRetries attempts")
+                            callback(false)
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                println("BluetoothPlugin: Error during SpO2 verification (attempt ${retryCount + 1}): ${e.message}")
+                
+                if (retryCount < maxRetries - 1) {
+                    println("BluetoothPlugin: 🔄 Retrying verification due to error...")
+                    verifySpO2SettingsWithRetry(expectedEnabled, expectedInterval, retryCount + 1, callback)
+                } else {
+                    println("BluetoothPlugin: ⚠️ SpO2 verification failed due to errors after $maxRetries attempts")
+                    callback(false)
+                }
+            }
+        }, delayMs)
+    }
+    
+    // Enhanced SpO2 data sync processing
+    private fun processSpO2DataAfterSync() {
+        try {
+            println("BluetoothPlugin: 🩸 Processing SpO2 auto-measurement data after sync...")
+            
+            val deviceMac = getConnectedDeviceMac()
+            if (deviceMac.isBlank()) {
+                println("BluetoothPlugin: ❌ No device MAC available for SpO2 data processing")
+                return
+            }
+            
+            // Get recent SpO2 data (last 24 hours) to check for new auto-measurements
+            val currentTime = System.currentTimeMillis()
+            val last24Hours = currentTime - (24 * 60 * 60 * 1000) // 24 hours ago
+            
+            NexRingManager.get().sleepApi().getSpo2List(deviceMac, last24Hours, currentTime) { spo2Data ->
+                val recentSpO2Count = spo2Data?.size ?: 0
+                println("BluetoothPlugin: 📊 Found $recentSpO2Count SpO2 readings from last 24 hours")
+                
+                if (recentSpO2Count > 0) {
+                    // Check if we have auto-measurements (filter based on timing patterns if possible)
+                    val autoMeasurements = spo2Data?.filter { spo2 ->
+                        // Consider measurements as auto-measurements if they occurred during the last sync
+                        val timeDiff = currentTime - spo2.ts
+                        timeDiff <= (60 * 60 * 1000) // Within last hour (approximate sync window)
+                    } ?: emptyList()
+                    
+                    println("BluetoothPlugin: 🎯 Detected ${autoMeasurements.size} potential auto-measurements")
+                    
+                    // Send SpO2 auto-measurement event to Flutter
+                    if (autoMeasurements.isNotEmpty()) {
+                        val autoMeasurementData = mapOf(
+                            "type" to "spo2_auto_measurements_synced",
+                            "count" to autoMeasurements.size,
+                            "measurements" to autoMeasurements.map { spo2 ->
+                                mapOf(
+                                    "value" to spo2.value,
+                                    "timestamp" to spo2.ts,
+                                    "source" to "auto_measurement"
+                                )
+                            }
+                        )
+                        
+                        sendNexRingEvent(autoMeasurementData)
+                        println("BluetoothPlugin: ✅ Sent SpO2 auto-measurement event to Flutter")
+                    }
+                }
+                
+                // Send general SpO2 data sync event
+                val spo2SyncData = mapOf(
+                    "type" to "spo2_data_synced",
+                    "total_count" to recentSpO2Count,
+                    "last_24h_count" to recentSpO2Count
+                )
+                
+                sendNexRingEvent(spo2SyncData)
+            }
+            
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error processing SpO2 data after sync: ${e.message}")
+        }
+    }
+    
+    private fun getConnectedDeviceMac(): String {
+        return connectedDevice ?: ""
     }
     
     private fun getHeartRateHistory(call: MethodCall, result: Result) {
