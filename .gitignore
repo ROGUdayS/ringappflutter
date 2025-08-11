@@ -17,6 +17,7 @@ demo-ios/
 Documentation/*.pdf
 Documentation/AndroidSDKGuide.md
 Documentation/IOSSDKGuide.md
+Documentation/SDK_Function_Analysis_Report.md
 
 .cursor/rules/flutter-ring-app-rules.mdc
 .github/instructions/developemnt-instructions.instructions.md
