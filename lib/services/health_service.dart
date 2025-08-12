@@ -265,9 +265,9 @@ class HealthService {
       final result = await bluetoothChannel
           .invokeMethod('measureHeartRate')
           .timeout(
-            const Duration(seconds: 15),
+            const Duration(seconds: 30),
             onTimeout: () {
-              print('HealthService: Android heart rate measurement timed out');
+              print('HealthService: Android heart rate measurement timed out after 30 seconds');
               return null;
             },
           );

@@ -36,6 +36,9 @@ class HealthProvider extends ChangeNotifier {
   // Connection state
   bool _isConnected = false;
   bool _isCharging = false;
+  
+  // Measurement progress
+  String? _measurementStatus;
 
   // Getters
   double? get latestTemperature => _latestTemperature;
@@ -57,6 +60,7 @@ class HealthProvider extends ChangeNotifier {
   int? get latestSteps => _latestSteps;
   bool get isConnected => _isConnected;
   bool get isCharging => _isCharging;
+  String? get measurementStatus => _measurementStatus;
 
   void initialize() {
     _updateConnectionStatus();
@@ -374,20 +378,25 @@ class HealthProvider extends ChangeNotifier {
     final userId = _getCurrentUserId();
 
     _isMeasuringHeartRate = true;
+    _measurementStatus = "Initializing heart rate measurement...";
     notifyListeners();
 
     try {
+      _measurementStatus = "Measuring heart rate - please keep still (30 seconds)";
+      notifyListeners();
+      
       final heartRate = await _healthService.measureHeartRate().timeout(
-        const Duration(seconds: 20),
+        const Duration(seconds: 30),
         onTimeout: () {
           print(
-            'HealthProvider: Heart rate measurement timed out after 20 seconds',
+            'HealthProvider: Heart rate measurement timed out after 30 seconds',
           );
           return null;
         },
       );
 
       if (heartRate != null) {
+        _measurementStatus = "Heart rate measurement completed!";
         _latestHeartRate = heartRate;
         _heartRateTimestamp = DateTime.now();
 
@@ -414,6 +423,7 @@ class HealthProvider extends ChangeNotifier {
         // Notify listeners immediately after updating the heart rate
         notifyListeners();
       } else {
+        _measurementStatus = "Heart rate measurement failed - please try again";
         print('HealthProvider: Heart rate measurement returned null');
         // Notify listeners even when measurement fails to clear loading state
         notifyListeners();
@@ -428,6 +438,13 @@ class HealthProvider extends ChangeNotifier {
       }
     } finally {
       _isMeasuringHeartRate = false;
+      // Clear status after a brief delay to show completion message
+      if (_measurementStatus != null) {
+        Future.delayed(const Duration(seconds: 2), () {
+          _measurementStatus = null;
+          notifyListeners();
+        });
+      }
       notifyListeners();
     }
   }

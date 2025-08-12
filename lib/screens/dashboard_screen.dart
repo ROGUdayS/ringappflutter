@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:provider/provider.dart';
 import 'dart:io';
+import 'dart:math' as math;
 import '../providers/auth_provider.dart';
 import '../providers/bluetooth_provider.dart';
 import '../providers/ios_connection_provider.dart';
@@ -1679,7 +1680,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final batteryWidth = 20.0;
     final batteryHeight = 10.0;
     final fillWidth =
-        (batteryLevel / 100.0) * (batteryWidth - 2); // Account for border
+        math.max(0.0, (batteryLevel / 100.0) * (batteryWidth - 2)); // Account for border
 
     return Container(
       width: batteryWidth,

@@ -80,6 +80,18 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
     private var pendingHeartRateResult: Result? = null
     private var spo2TimeoutRunnable: Runnable? = null
     private var heartRateTimeoutRunnable: Runnable? = null
+    
+    // Device generation/model cache for PPG API selection
+    private var cachedDeviceGeneration: Int? = null
+    private var cachedProductModel: Byte? = null
+    
+    // Enhanced PPG data accumulation
+    private val heartRatePPGBuffer = mutableListOf<Int>()
+    private val spo2PPGBufferRed = mutableListOf<Int>()
+    private val spo2PPGBufferInfrared = mutableListOf<Int>()
+    private var spo2MeasurementPhase = 0 // 0=RED, 1=INFRARED
+    private var heartRateDataStartTime: Long = 0
+    private var spo2DataStartTime: Long = 0
 
     // Event channel streams
     private var stateEventSink: EventChannel.EventSink? = null
@@ -1209,6 +1221,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                     println("BluetoothPlugin: Calling deviceApi.getDeviceInfo() to check charging mode...")
                     deviceApi.getDeviceInfo { deviceInfo ->
                         println("BluetoothPlugin: Device info callback received: $deviceInfo")
+                        updateDeviceInfo(deviceInfo)
                         if (deviceInfo != null) {
                             val chargingMode = deviceInfo.chargingMode
                             val firmwareVersion = deviceInfo.firmwareVersion
@@ -1315,6 +1328,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             // Get device info first (faster)
             deviceApi.getDeviceInfo { deviceInfo ->
                 println("BluetoothPlugin: Device info callback received: $deviceInfo")
+                updateDeviceInfo(deviceInfo)
                 
                 // Use cached battery values from ultra-aggressive monitoring if available
                 val cachedBatteryLevel = lastBatteryLevel ?: -1
@@ -1405,6 +1419,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                     println("BluetoothPlugin: Calling getDeviceInfo in test...")
                     deviceApi.getDeviceInfo { deviceInfo ->
                         println("BluetoothPlugin: SDK getDeviceInfo callback received: $deviceInfo")
+                        updateDeviceInfo(deviceInfo)
                         if (deviceInfo != null) {
                             println("BluetoothPlugin: Firmware: ${deviceInfo.firmwareVersion}, size: ${deviceInfo.productSize}, color: ${deviceInfo.productColor}")
                         } else {
@@ -2144,6 +2159,12 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
 
             isMeasuringSpO2 = true
             pendingSpO2Result = result
+            
+            // Initialize SpO2 measurement state
+            spo2PPGBufferRed.clear()
+            spo2PPGBufferInfrared.clear()
+            spo2MeasurementPhase = 0  // Start with RED LED
+            spo2DataStartTime = System.currentTimeMillis()
 
             // Set a timeout to reset the flag if the measurement takes too long
             spo2TimeoutRunnable = Runnable {
@@ -2155,17 +2176,31 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                     isMeasuringSpO2 = false
                     spo2TimeoutRunnable = null
                     
-                    // Aggressively stop any ongoing PPG readings and clear listener
+                    // Reset SpO2 measurement state
+                    spo2PPGBufferRed.clear()
+                    spo2PPGBufferInfrared.clear()
+                    spo2MeasurementPhase = 0
+                    
+                    // Stop PPG readings based on device generation
                     try {
                         val healthApi = NexRingManager.get().healthApi()
-                        repeat(3) { attempt ->
-                            if (healthApi.isTakingPPGReadings()) {
-                                healthApi.cancelTakePPGReadings()
-                                println("BluetoothPlugin: SpO2 timeout - PPG cancel attempt ${attempt + 1}")
-                                Thread.sleep(100)
+                        if (isThirdGenerationDevice()) {
+                            // Stop enhanced PPG for third generation devices
+                            println("BluetoothPlugin: SpO2 timeout - stopping enhanced PPG for third generation")
+                            healthApi.endReceivePPGData { endResult ->
+                                println("BluetoothPlugin: Enhanced PPG ended on SpO2 timeout: $endResult")
                             }
+                        } else {
+                            // Stop legacy PPG for older devices
+                            repeat(3) { attempt ->
+                                if (healthApi.isTakingPPGReadings()) {
+                                    healthApi.cancelTakePPGReadings()
+                                    println("BluetoothPlugin: SpO2 timeout - PPG cancel attempt ${attempt + 1}")
+                                    Thread.sleep(100)
+                                }
+                            }
+                            healthApi.setOnPGReadingsListener(null)
                         }
-                        healthApi.setOnPGReadingsListener(null)
                         println("BluetoothPlugin: PPG readings stopped and listener cleared on SpO2 timeout")
                     } catch (e: Exception) {
                         println("BluetoothPlugin: Error stopping PPG readings on timeout: ${e.message}")
@@ -2174,7 +2209,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                     println("BluetoothPlugin: SpO2 timeout runnable called but measurement not active")
                 }
             }
-            mainHandler.postDelayed(spo2TimeoutRunnable!!, 15000) // 15 second timeout (reduced from 30s)
+            mainHandler.postDelayed(spo2TimeoutRunnable!!, 20000) // 20 second timeout for dual-LED measurement
 
             // Ensure we have a clean state before starting
             println("BluetoothPlugin: Setting up PPG listener for SpO2 measurement...")
@@ -2186,25 +2221,61 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             // Verify the device is ready for PPG readings
             println("BluetoothPlugin: Checking if device is ready for PPG readings...")
             
-            // Start PPG readings for both heart rate and SpO2 (false = both HR and SpO2)
-            println("BluetoothPlugin: Starting real PPG readings for SpO2 measurement...")
+            // Use device-specific PPG API based on generation/model
+            println("BluetoothPlugin: Starting PPG readings for SpO2 measurement...")
+            println("BluetoothPlugin: Device is third generation: ${isThirdGenerationDevice()}")
+            
             try {
-                healthApi.takePPGReadings(false)
-                println("BluetoothPlugin: takePPGReadings(false) called successfully for SpO2")
+                if (isThirdGenerationDevice()) {
+                    // Use enhanced PPG API for SR23+ devices (third generation)
+                    // For SpO2, we typically need red or infrared light
+                    println("BluetoothPlugin: Using enhanced PPG API for third generation device")
+                    healthApi.startReceivePPGData(
+                        PPG_LED_RED,             // Red LED for SpO2
+                        true,                    // Auto adjust brightness
+                        PPG_SPS_50,             // 50Hz sampling rate for SpO2
+                        { result -> 
+                            println("BluetoothPlugin: Enhanced PPG SpO2 start result: $result")
+                        },
+                        { sensorValues ->
+                            println("BluetoothPlugin: Enhanced PPG SpO2 sensor values received: ${sensorValues.size} values")
+                            // Process the enhanced PPG data for SpO2 calculation
+                            processEnhancedPPGDataForSpO2(sensorValues)
+                        },
+                        { status ->
+                            val (isWorn, isBrightnessAdjusting) = status
+                            println("BluetoothPlugin: Enhanced PPG SpO2 status - Worn: $isWorn, Brightness adjusting: $isBrightnessAdjusting")
+                        }
+                    )
+                    println("BluetoothPlugin: startReceivePPGData() called successfully for third generation SpO2")
+                } else {
+                    // Use legacy API for older devices
+                    println("BluetoothPlugin: Using legacy PPG API for older generation device")
+                    healthApi.takePPGReadings(false)
+                    println("BluetoothPlugin: takePPGReadings(false) called successfully for SpO2")
+                }
             } catch (e: Exception) {
-                println("BluetoothPlugin: Error calling takePPGReadings(false): ${e.message}")
+                println("BluetoothPlugin: Error calling SpO2 PPG readings: ${e.message}")
                 
                 // Clean up any PPG readings that might have started despite the error
                 try {
-                    println("BluetoothPlugin: Cleaning up PPG readings after error...")
-                    repeat(3) { attempt ->
-                        if (healthApi.isTakingPPGReadings()) {
-                            healthApi.cancelTakePPGReadings()
-                            println("BluetoothPlugin: PPG cleanup attempt ${attempt + 1}")
-                            Thread.sleep(100)
+                    println("BluetoothPlugin: Cleaning up PPG readings after SpO2 error...")
+                    if (isThirdGenerationDevice()) {
+                        // Clean up enhanced PPG for third generation devices
+                        healthApi.endReceivePPGData { endResult ->
+                            println("BluetoothPlugin: Enhanced PPG ended after SpO2 error: $endResult")
                         }
+                    } else {
+                        // Clean up legacy PPG for older devices
+                        repeat(3) { attempt ->
+                            if (healthApi.isTakingPPGReadings()) {
+                                healthApi.cancelTakePPGReadings()
+                                println("BluetoothPlugin: PPG cleanup attempt ${attempt + 1}")
+                                Thread.sleep(100)
+                            }
+                        }
+                        healthApi.setOnPGReadingsListener(null)
                     }
-                    healthApi.setOnPGReadingsListener(null)
                     println("BluetoothPlugin: PPG listener cleared after error")
                 } catch (cleanupError: Exception) {
                     println("BluetoothPlugin: Error during PPG cleanup: ${cleanupError.message}")
@@ -2230,14 +2301,22 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             // Clean up any PPG readings that might be running
             try {
                 val healthApi = NexRingManager.get().healthApi()
-                repeat(3) { attempt ->
-                    if (healthApi.isTakingPPGReadings()) {
-                        healthApi.cancelTakePPGReadings()
-                        println("BluetoothPlugin: SpO2 error cleanup - PPG cancel attempt ${attempt + 1}")
-                        Thread.sleep(100)
+                if (isThirdGenerationDevice()) {
+                    // Clean up enhanced PPG for third generation devices
+                    healthApi.endReceivePPGData { endResult ->
+                        println("BluetoothPlugin: Enhanced PPG ended after SpO2 error: $endResult")
                     }
+                } else {
+                    // Clean up legacy PPG for older devices
+                    repeat(3) { attempt ->
+                        if (healthApi.isTakingPPGReadings()) {
+                            healthApi.cancelTakePPGReadings()
+                            println("BluetoothPlugin: SpO2 error cleanup - PPG cancel attempt ${attempt + 1}")
+                            Thread.sleep(100)
+                        }
+                    }
+                    healthApi.setOnPGReadingsListener(null)
                 }
-                healthApi.setOnPGReadingsListener(null)
                 println("BluetoothPlugin: PPG listener cleared after SpO2 error")
             } catch (cleanupError: Exception) {
                 println("BluetoothPlugin: Error during SpO2 error cleanup: ${cleanupError.message}")
@@ -2302,23 +2381,38 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             heartRateTimeoutRunnable = Runnable {
                 println("BluetoothPlugin: Heart rate timeout runnable triggered - checking state...")
                 if (isMeasuringHeartRate && pendingHeartRateResult != null) {
-                    println("BluetoothPlugin: Heart rate measurement timed out, resetting flag")
-                    pendingHeartRateResult?.error("TIMEOUT", "Heart rate measurement timed out", null)
+                    println("BluetoothPlugin: Heart rate measurement timed out after 25 seconds, resetting flag")
+                    
+                    // Provide more informative timeout message
+                    pendingHeartRateResult?.error("TIMEOUT", "Heart rate measurement timed out after 25 seconds. Please ensure the device is properly positioned and try again.", null)
                     pendingHeartRateResult = null
                     isMeasuringHeartRate = false
                     heartRateTimeoutRunnable = null
                     
-                    // Aggressively stop any ongoing PPG readings and clear listener
+                    // Clear PPG buffer on timeout
+                    heartRatePPGBuffer.clear()
+                    heartRateDataStartTime = 0L
+                    
+                    // Stop PPG readings based on device generation
                     try {
                         val healthApi = NexRingManager.get().healthApi()
-                        repeat(3) { attempt ->
-                            if (healthApi.isTakingPPGReadings()) {
-                                healthApi.cancelTakePPGReadings()
-                                println("BluetoothPlugin: Heart rate timeout - PPG cancel attempt ${attempt + 1}")
-                                Thread.sleep(100)
+                        if (isThirdGenerationDevice()) {
+                            // Stop enhanced PPG for third generation devices
+                            println("BluetoothPlugin: Heart rate timeout - stopping enhanced PPG for third generation")
+                            healthApi.endReceivePPGData { endResult ->
+                                println("BluetoothPlugin: Enhanced PPG ended on timeout: $endResult")
                             }
+                        } else {
+                            // Stop legacy PPG for older devices
+                            repeat(3) { attempt ->
+                                if (healthApi.isTakingPPGReadings()) {
+                                    healthApi.cancelTakePPGReadings()
+                                    println("BluetoothPlugin: Heart rate timeout - PPG cancel attempt ${attempt + 1}")
+                                    Thread.sleep(100)
+                                }
+                            }
+                            healthApi.setOnPGReadingsListener(null)
                         }
-                        healthApi.setOnPGReadingsListener(null)
                         println("BluetoothPlugin: PPG readings stopped and listener cleared on heart rate timeout")
                     } catch (e: Exception) {
                         println("BluetoothPlugin: Error stopping PPG readings on timeout: ${e.message}")
@@ -2327,7 +2421,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                     println("BluetoothPlugin: Heart rate timeout runnable called but measurement not active")
                 }
             }
-            mainHandler.postDelayed(heartRateTimeoutRunnable!!, 20000) // 20 second timeout
+            mainHandler.postDelayed(heartRateTimeoutRunnable!!, 25000) // 25 second timeout
 
             // Ensure we have a clean state before starting
             println("BluetoothPlugin: Setting up PPG listener for heart rate measurement...")
@@ -2339,25 +2433,60 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             // Verify the device is ready for PPG readings
             println("BluetoothPlugin: Checking if device is ready for PPG readings...")
             
-            // Start PPG readings for heart rate only (true = HR only)
-            println("BluetoothPlugin: Starting real PPG readings for heart rate measurement...")
+            // Use device-specific PPG API based on generation/model
+            println("BluetoothPlugin: Starting PPG readings for heart rate measurement...")
+            println("BluetoothPlugin: Device is third generation: ${isThirdGenerationDevice()}")
+            
             try {
-                healthApi.takePPGReadings(true)
-                println("BluetoothPlugin: takePPGReadings(true) called successfully for heart rate")
+                if (isThirdGenerationDevice()) {
+                    // Use enhanced PPG API for SR23+ devices (third generation)
+                    println("BluetoothPlugin: Using enhanced PPG API for third generation device")
+                    healthApi.startReceivePPGData(
+                        PPG_LED_GREEN,           // Green LED for heart rate
+                        true,                    // Auto adjust brightness
+                        PPG_SPS_25,             // 25Hz sampling rate for heart rate
+                        { result -> 
+                            println("BluetoothPlugin: Enhanced PPG start result: $result")
+                        },
+                        { sensorValues ->
+                            println("BluetoothPlugin: Enhanced PPG sensor values received: ${sensorValues.size} values")
+                            // Process the enhanced PPG data for heart rate calculation
+                            processEnhancedPPGDataForHeartRate(sensorValues)
+                        },
+                        { status ->
+                            val (isWorn, isBrightnessAdjusting) = status
+                            println("BluetoothPlugin: Enhanced PPG status - Worn: $isWorn, Brightness adjusting: $isBrightnessAdjusting")
+                        }
+                    )
+                    println("BluetoothPlugin: startReceivePPGData() called successfully for third generation heart rate")
+                } else {
+                    // Use legacy API for older devices
+                    println("BluetoothPlugin: Using legacy PPG API for older generation device")
+                    healthApi.takePPGReadings(true)
+                    println("BluetoothPlugin: takePPGReadings(true) called successfully for heart rate")
+                }
             } catch (e: Exception) {
-                println("BluetoothPlugin: Error calling takePPGReadings(true): ${e.message}")
+                println("BluetoothPlugin: Error calling PPG readings: ${e.message}")
                 
                 // Clean up any PPG readings that might have started despite the error
                 try {
                     println("BluetoothPlugin: Cleaning up PPG readings after error...")
-                    repeat(3) { attempt ->
-                        if (healthApi.isTakingPPGReadings()) {
-                            healthApi.cancelTakePPGReadings()
-                            println("BluetoothPlugin: PPG cleanup attempt ${attempt + 1}")
-                            Thread.sleep(100)
+                    if (isThirdGenerationDevice()) {
+                        // Clean up enhanced PPG for third generation devices
+                        healthApi.endReceivePPGData { endResult ->
+                            println("BluetoothPlugin: Enhanced PPG ended after error: $endResult")
                         }
+                    } else {
+                        // Clean up legacy PPG for older devices
+                        repeat(3) { attempt ->
+                            if (healthApi.isTakingPPGReadings()) {
+                                healthApi.cancelTakePPGReadings()
+                                println("BluetoothPlugin: PPG cleanup attempt ${attempt + 1}")
+                                Thread.sleep(100)
+                            }
+                        }
+                        healthApi.setOnPGReadingsListener(null)
                     }
-                    healthApi.setOnPGReadingsListener(null)
                     println("BluetoothPlugin: PPG listener cleared after error")
                 } catch (cleanupError: Exception) {
                     println("BluetoothPlugin: Error during PPG cleanup: ${cleanupError.message}")
@@ -2383,14 +2512,22 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             // Clean up any PPG readings that might be running
             try {
                 val healthApi = NexRingManager.get().healthApi()
-                repeat(3) { attempt ->
-                    if (healthApi.isTakingPPGReadings()) {
-                        healthApi.cancelTakePPGReadings()
-                        println("BluetoothPlugin: Heart rate error cleanup - PPG cancel attempt ${attempt + 1}")
-                        Thread.sleep(100)
+                if (isThirdGenerationDevice()) {
+                    // Clean up enhanced PPG for third generation devices
+                    healthApi.endReceivePPGData { endResult ->
+                        println("BluetoothPlugin: Enhanced PPG ended after heart rate error: $endResult")
                     }
+                } else {
+                    // Clean up legacy PPG for older devices
+                    repeat(3) { attempt ->
+                        if (healthApi.isTakingPPGReadings()) {
+                            healthApi.cancelTakePPGReadings()
+                            println("BluetoothPlugin: Heart rate error cleanup - PPG cancel attempt ${attempt + 1}")
+                            Thread.sleep(100)
+                        }
+                    }
+                    healthApi.setOnPGReadingsListener(null)
                 }
-                healthApi.setOnPGReadingsListener(null)
                 println("BluetoothPlugin: PPG listener cleared after heart rate error")
             } catch (cleanupError: Exception) {
                 println("BluetoothPlugin: Error during heart rate error cleanup: ${cleanupError.message}")
@@ -2479,6 +2616,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             
             // Get device info to determine capabilities
             nexRingManager.deviceApi().getDeviceInfo { deviceInfo ->
+                updateDeviceInfo(deviceInfo)
                 mainHandler.post {
                     val capabilities = mapOf(
                         "supportsTemperature" to true,
@@ -2538,6 +2676,343 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             println("BluetoothPlugin: Error getting battery info: ${e.message}")
             result.error("BATTERY_ERROR", "Failed to get battery info", e.message)
         }
+    }
+
+    private fun isThirdGenerationDevice(): Boolean {
+        return cachedDeviceGeneration?.let { it >= 3 } ?: 
+               cachedProductModel?.let { it.toInt() >= 51 } ?: false
+    }
+    
+    private fun updateDeviceInfo(deviceInfo: DeviceInfo?) {
+        if (deviceInfo != null) {
+            cachedDeviceGeneration = deviceInfo.generation
+            cachedProductModel = deviceInfo.productModel
+            println("BluetoothPlugin: Cached device info - Generation: ${deviceInfo.generation}, ProductModel: ${deviceInfo.productModel}")
+        }
+    }
+    
+    private fun processEnhancedPPGDataForHeartRate(sensorValues: Array<Int>) {
+        try {
+            if (sensorValues.isNotEmpty() && isMeasuringHeartRate) {
+                // Initialize start time if this is the first data
+                if (heartRateDataStartTime == 0L) {
+                    heartRateDataStartTime = System.currentTimeMillis()
+                    heartRatePPGBuffer.clear()
+                    println("BluetoothPlugin: Starting heart rate data accumulation")
+                }
+                
+                // Add new values to buffer
+                heartRatePPGBuffer.addAll(sensorValues.toList())
+                val elapsedTime = System.currentTimeMillis() - heartRateDataStartTime
+                
+                println("BluetoothPlugin: HR PPG buffer size: ${heartRatePPGBuffer.size}, elapsed: ${elapsedTime}ms")
+                
+                // Process data after collecting for 8-10 seconds (at 25Hz, expect ~200-250 samples)
+                if (elapsedTime >= 8000 && heartRatePPGBuffer.size >= 150) {
+                    val calculatedHeartRate = calculateHeartRateFromPPG(heartRatePPGBuffer)
+                    
+                    if (calculatedHeartRate > 0) {
+                        println("BluetoothPlugin: Enhanced PPG calculated heart rate: $calculatedHeartRate BPM")
+                        
+                        // Complete the heart rate measurement
+                        mainHandler.post {
+                            if (isMeasuringHeartRate && pendingHeartRateResult != null) {
+                                pendingHeartRateResult?.success(calculatedHeartRate)
+                                pendingHeartRateResult = null
+                                isMeasuringHeartRate = false
+                                
+                                // Reset buffer and timing
+                                heartRatePPGBuffer.clear()
+                                heartRateDataStartTime = 0L
+                                
+                                // Stop enhanced PPG readings
+                                try {
+                                    NexRingManager.get().healthApi().endReceivePPGData { endResult ->
+                                        println("BluetoothPlugin: Enhanced PPG readings ended: $endResult")
+                                    }
+                                } catch (e: Exception) {
+                                    println("BluetoothPlugin: Error ending enhanced PPG readings: ${e.message}")
+                                }
+                                
+                                // Cancel timeout
+                                heartRateTimeoutRunnable?.let { runnable ->
+                                    mainHandler.removeCallbacks(runnable)
+                                    heartRateTimeoutRunnable = null
+                                }
+                            }
+                        }
+                    } else {
+                        println("BluetoothPlugin: Heart rate calculation failed, continuing data collection...")
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error processing enhanced PPG data for heart rate: ${e.message}")
+        }
+    }
+    
+    private fun calculateHeartRateFromPPG(ppgData: List<Int>): Int {
+        try {
+            if (ppgData.size < 150) {
+                println("BluetoothPlugin: Insufficient PPG data: ${ppgData.size} samples")
+                return 0
+            }
+            
+            // Enhanced PPG signal processing
+            val filteredData = applyBandpassFilter(ppgData)
+            val normalizedData = normalizeSignal(filteredData)
+            val peaks = detectPeaksAdvanced(normalizedData)
+            
+            if (peaks.size < 4) {
+                println("BluetoothPlugin: Not enough valid peaks detected: ${peaks.size}")
+                return 0
+            }
+            
+            // Calculate heart rate from peak intervals
+            val intervals = mutableListOf<Double>()
+            for (i in 1 until peaks.size) {
+                val interval = (peaks[i] - peaks[i-1]).toDouble()
+                // Filter out unrealistic intervals (30-200 BPM range)
+                val bpm = 25.0 * 60.0 / interval
+                if (bpm in 30.0..200.0) {
+                    intervals.add(interval)
+                }
+            }
+            
+            if (intervals.isEmpty()) {
+                println("BluetoothPlugin: No valid intervals found")
+                return 0
+            }
+            
+            // Use median interval for robustness against outliers
+            val sortedIntervals = intervals.sorted()
+            val medianInterval = if (sortedIntervals.size % 2 == 0) {
+                (sortedIntervals[sortedIntervals.size/2 - 1] + sortedIntervals[sortedIntervals.size/2]) / 2.0
+            } else {
+                sortedIntervals[sortedIntervals.size/2]
+            }
+            
+            val heartRate = (25.0 * 60.0 / medianInterval).toInt()
+            
+            println("BluetoothPlugin: Advanced PPG - Peaks: ${peaks.size}, Valid intervals: ${intervals.size}, Median interval: $medianInterval, HR: $heartRate")
+            
+            return if (heartRate in 50..180) heartRate else 0
+            
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error in advanced heart rate calculation: ${e.message}")
+            return 0
+        }
+    }
+    
+    private fun applyBandpassFilter(data: List<Int>): List<Double> {
+        // Simple bandpass filter for heart rate frequencies (0.5-4 Hz)
+        val result = mutableListOf<Double>()
+        val windowSize = 5
+        
+        for (i in data.indices) {
+            val start = maxOf(0, i - windowSize/2)
+            val end = minOf(data.size, i + windowSize/2 + 1)
+            val average = data.subList(start, end).average()
+            result.add(data[i] - average) // High-pass component
+        }
+        
+        // Apply low-pass smoothing
+        val smoothed = mutableListOf<Double>()
+        for (i in result.indices) {
+            val start = maxOf(0, i - 2)
+            val end = minOf(result.size, i + 3)
+            smoothed.add(result.subList(start, end).average())
+        }
+        
+        return smoothed
+    }
+    
+    private fun normalizeSignal(data: List<Double>): List<Double> {
+        val mean = data.average()
+        val variance = data.map { (it - mean) * (it - mean) }.average()
+        val stdDev = kotlin.math.sqrt(variance)
+        
+        return if (stdDev > 0) {
+            data.map { (it - mean) / stdDev }
+        } else {
+            data
+        }
+    }
+    
+    private fun detectPeaksAdvanced(data: List<Double>): List<Int> {
+        val peaks = mutableListOf<Int>()
+        val minPeakDistance = 12 // Minimum 0.5 seconds between peaks at 25Hz
+        val threshold = 0.3 // Threshold for normalized data
+        
+        for (i in 1 until data.size - 1) {
+            if (data[i] > data[i-1] && data[i] > data[i+1] && data[i] > threshold) {
+                // Check minimum distance from last peak
+                if (peaks.isEmpty() || i - peaks.last() >= minPeakDistance) {
+                    // Additional validation: check if it's a significant peak
+                    val localMax = data.subList(maxOf(0, i-5), minOf(data.size, i+6)).maxOrNull() ?: 0.0
+                    if (data[i] >= localMax * 0.8) { // Must be at least 80% of local maximum
+                        peaks.add(i)
+                    }
+                }
+            }
+        }
+        
+        return peaks
+    }
+    
+    private fun processEnhancedPPGDataForSpO2(sensorValues: Array<Int>) {
+        try {
+            if (sensorValues.isEmpty() || !isMeasuringSpO2) return
+            
+            println("BluetoothPlugin: Processing ${sensorValues.size} PPG values for SpO2 (Phase: ${if (spo2MeasurementPhase == 0) "RED" else "INFRARED"})")
+            
+            val currentTime = System.currentTimeMillis()
+            
+            if (spo2MeasurementPhase == 0) {
+                // Phase 0: Collecting RED LED data
+                spo2PPGBufferRed.addAll(sensorValues.toList())
+                val elapsedTime = currentTime - spo2DataStartTime
+                
+                println("BluetoothPlugin: RED LED buffer size: ${spo2PPGBufferRed.size}, elapsed: ${elapsedTime}ms")
+                
+                // Collect RED data for 6 seconds (at 50Hz, expect ~300 samples)
+                if (elapsedTime >= 6000 && spo2PPGBufferRed.size >= 250) {
+                    println("BluetoothPlugin: RED LED data collection complete, switching to INFRARED")
+                    
+                    // Stop current PPG and switch to INFRARED LED
+                    NexRingManager.get().healthApi().endReceivePPGData { endResult ->
+                        println("BluetoothPlugin: RED LED PPG ended: $endResult")
+                        
+                        // Start INFRARED LED collection after brief pause
+                        mainHandler.postDelayed({
+                            startInfraredPPGCollection()
+                        }, 500)
+                    }
+                }
+            } else {
+                // Phase 1: Collecting INFRARED LED data
+                spo2PPGBufferInfrared.addAll(sensorValues.toList())
+                val elapsedTime = currentTime - spo2DataStartTime
+                
+                println("BluetoothPlugin: INFRARED LED buffer size: ${spo2PPGBufferInfrared.size}, elapsed since RED start: ${elapsedTime}ms")
+                
+                // Collect INFRARED data for 6 seconds (at 50Hz, expect ~300 samples)
+                if (spo2PPGBufferInfrared.size >= 250) {
+                    println("BluetoothPlugin: INFRARED LED data collection complete, calculating SpO2")
+                    
+                    val calculatedSpO2 = calculateSpO2FromDualLED(spo2PPGBufferRed, spo2PPGBufferInfrared)
+                    
+                    if (calculatedSpO2 > 0) {
+                        println("BluetoothPlugin: Dual-LED SpO2 calculated: $calculatedSpO2%")
+                        
+                        // Complete the SpO2 measurement
+                        mainHandler.post {
+                            if (isMeasuringSpO2 && pendingSpO2Result != null) {
+                                pendingSpO2Result?.success(calculatedSpO2)
+                                pendingSpO2Result = null
+                                isMeasuringSpO2 = false
+                                
+                                // Reset measurement state
+                                spo2PPGBufferRed.clear()
+                                spo2PPGBufferInfrared.clear()
+                                spo2MeasurementPhase = 0
+                                
+                                // Stop enhanced PPG readings
+                                try {
+                                    NexRingManager.get().healthApi().endReceivePPGData { endResult ->
+                                        println("BluetoothPlugin: Enhanced PPG readings ended after SpO2: $endResult")
+                                    }
+                                } catch (e: Exception) {
+                                    println("BluetoothPlugin: Error ending enhanced PPG readings: ${e.message}")
+                                }
+                                
+                                // Cancel timeout
+                                spo2TimeoutRunnable?.let { runnable ->
+                                    mainHandler.removeCallbacks(runnable)
+                                    spo2TimeoutRunnable = null
+                                }
+                            }
+                        }
+                    } else {
+                        println("BluetoothPlugin: SpO2 calculation failed, measurement incomplete")
+                        // Could retry or fail here
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error processing enhanced PPG data for SpO2: ${e.message}")
+        }
+    }
+    
+    private fun startInfraredPPGCollection() {
+        try {
+            spo2MeasurementPhase = 1
+            println("BluetoothPlugin: Starting INFRARED LED data collection for SpO2")
+            
+            NexRingManager.get().healthApi().startReceivePPGData(
+                PPG_LED_INFRARED,        // INFRARED LED for SpO2
+                true,                    // Auto adjust brightness
+                PPG_SPS_50,             // 50Hz sampling rate for SpO2
+                { result -> 
+                    println("BluetoothPlugin: Enhanced PPG INFRARED start result: $result")
+                },
+                { sensorValues ->
+                    processEnhancedPPGDataForSpO2(sensorValues)
+                },
+                { status ->
+                    val (isWorn, isBrightnessAdjusting) = status
+                    println("BluetoothPlugin: INFRARED PPG status - Worn: $isWorn, Brightness adjusting: $isBrightnessAdjusting")
+                }
+            )
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error starting INFRARED PPG collection: ${e.message}")
+        }
+    }
+    
+    private fun calculateSpO2FromDualLED(redData: List<Int>, infraredData: List<Int>): Int {
+        try {
+            if (redData.size < 200 || infraredData.size < 200) {
+                println("BluetoothPlugin: Insufficient data for SpO2 calculation")
+                return 0
+            }
+            
+            // Calculate AC and DC components for both wavelengths
+            val redAC = calculateACComponent(redData)
+            val redDC = redData.average()
+            val infraredAC = calculateACComponent(infraredData)
+            val infraredDC = infraredData.average()
+            
+            if (redDC == 0.0 || infraredDC == 0.0 || redAC == 0.0 || infraredAC == 0.0) {
+                println("BluetoothPlugin: Invalid signal components for SpO2")
+                return 0
+            }
+            
+            // Calculate R ratio (Red AC/DC) / (Infrared AC/DC)
+            val redRatio = redAC / redDC
+            val infraredRatio = infraredAC / infraredDC
+            val R = redRatio / infraredRatio
+            
+            println("BluetoothPlugin: SpO2 calculation - R ratio: $R, Red AC/DC: $redRatio, IR AC/DC: $infraredRatio")
+            
+            // Convert R ratio to SpO2 using empirical formula
+            // Standard formula: SpO2 = 110 - 25 * R (simplified)
+            val spo2 = (110 - 25 * R).toInt()
+            
+            println("BluetoothPlugin: Calculated SpO2: $spo2%")
+            
+            // Validate SpO2 is in reasonable range
+            return if (spo2 in 70..100) spo2 else 0
+            
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error in SpO2 calculation: ${e.message}")
+            return 0
+        }
+    }
+    
+    private fun calculateACComponent(data: List<Int>): Double {
+        val mean = data.average()
+        val variance = data.map { (it - mean) * (it - mean) }.average()
+        return kotlin.math.sqrt(variance)
     }
 
     private fun resetMeasurementFlags(result: Result) {
@@ -2614,7 +3089,13 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
     }
     
     override fun onCallbackPPGReadings(state: Int, spo2: Int?, heartRate: Int, hrv: Int) {
-        println("BluetoothPlugin: PPG reading callback - State: $state, SpO2: $spo2, HR: $heartRate, HRV: $hrv")
+        println("BluetoothPlugin: Legacy PPG reading callback - State: $state, SpO2: $spo2, HR: $heartRate, HRV: $hrv")
+        
+        // Only process legacy callbacks for older generation devices
+        if (isThirdGenerationDevice()) {
+            println("BluetoothPlugin: Ignoring legacy PPG callback for third generation device")
+            return
+        }
         
         mainHandler.post {
             // Check if we have valid readings (state indicates valid data)
@@ -2808,6 +3289,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             
             // Check device info before starting workout
             NexRingManager.get().deviceApi().getDeviceInfo { deviceInfo ->
+                updateDeviceInfo(deviceInfo)
                 println("BluetoothPlugin: Device Info before workout start:")
                 println("BluetoothPlugin: - MAC: ${deviceInfo.bluetoothAddress}")
                 println("BluetoothPlugin: - Firmware: ${deviceInfo.firmwareVersion}")
@@ -2980,6 +3462,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                             
                             // Get device info to verify it's the correct device
                             NexRingManager.get().deviceApi().getDeviceInfo { deviceInfo ->
+                                updateDeviceInfo(deviceInfo)
                                 println("BluetoothPlugin: Device Info - MAC: ${deviceInfo.bluetoothAddress}, Firmware: ${deviceInfo.firmwareVersion}")
                                 println("BluetoothPlugin: Device Info - Support Workout Mode: ${deviceInfo.supportWorkoutMode}")
                             }

@@ -239,16 +239,17 @@ class _HeartRateTestScreenState extends State<HeartRateTestScreen> {
       children: [
         // Current Heart Rate Display
         if (healthProvider.isMeasuringHeartRate) ...[
-          const Center(
+          Center(
             child: Column(
               children: [
-                CircularProgressIndicator(
+                const CircularProgressIndicator(
                   valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF4ECDC4)),
                 ),
-                SizedBox(height: 12),
+                const SizedBox(height: 12),
                 Text(
-                  'Measuring heart rate...',
-                  style: TextStyle(color: Colors.white70, fontSize: 14),
+                  healthProvider.measurementStatus ?? 'Measuring heart rate...',
+                  style: const TextStyle(color: Colors.white70, fontSize: 14),
+                  textAlign: TextAlign.center,
                 ),
               ],
             ),
