@@ -9,7 +9,7 @@ import '../models/health_data.dart';
 
 class LocalStorageService {
   static const String _dbName = 'health_data.db';
-  static const int _dbVersion = 2;
+  static const int _dbVersion = 3;
 
   // SharedPreferences keys
   static const String _userProfileKey = 'user_health_profile';
@@ -108,6 +108,19 @@ class LocalStorageService {
       )
     ''');
 
+    // PPG data table for blood glucose measurements
+    await db.execute('''
+      CREATE TABLE ppg_data (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        timestamp TEXT NOT NULL,
+        ppg_values TEXT NOT NULL,
+        device_id TEXT,
+        created_at TEXT NOT NULL
+      )
+    ''');
+
     // Create indexes for better performance
     await db.execute(
       'CREATE INDEX idx_temp_user_timestamp ON temperature_readings(user_id, timestamp)',
@@ -123,6 +136,9 @@ class LocalStorageService {
     );
     await db.execute(
       'CREATE INDEX idx_bg_user_timestamp ON blood_glucose_readings(user_id, timestamp)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_ppg_user_session ON ppg_data(user_id, session_id)',
     );
   }
 
@@ -143,6 +159,25 @@ class LocalStorageService {
         ''');
         await db.execute(
           'CREATE INDEX IF NOT EXISTS idx_bg_user_timestamp ON blood_glucose_readings(user_id, timestamp)',
+        );
+      } catch (_) {}
+    }
+    
+    if (oldVersion < 3) {
+      try {
+        await db.execute('''
+          CREATE TABLE IF NOT EXISTS ppg_data (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id TEXT NOT NULL,
+            session_id TEXT NOT NULL,
+            timestamp TEXT NOT NULL,
+            ppg_values TEXT NOT NULL,
+            device_id TEXT,
+            created_at TEXT NOT NULL
+          )
+        ''');
+        await db.execute(
+          'CREATE INDEX IF NOT EXISTS idx_ppg_user_session ON ppg_data(user_id, session_id)',
         );
       } catch (_) {}
     }
@@ -791,6 +826,114 @@ class LocalStorageService {
       }
     } catch (e) {
       print('LocalStorageService: Error deleting profile photo: $e');
+    }
+  }
+
+  // PPG data storage methods
+  /// Save PPG data for blood glucose measurement
+  Future<void> savePpgData({
+    required String userId,
+    required String sessionId,
+    required DateTime timestamp,
+    required List<int> ppgValues,
+    String? deviceId,
+  }) async {
+    if (_database == null) await initialize();
+
+    await _database!.insert('ppg_data', {
+      'user_id': userId,
+      'session_id': sessionId,
+      'timestamp': timestamp.toIso8601String(),
+      'ppg_values': jsonEncode(ppgValues),
+      'device_id': deviceId,
+      'created_at': DateTime.now().toIso8601String(),
+    });
+
+    print('LocalStorageService: Saved PPG data for session $sessionId');
+  }
+
+  /// Get PPG data for a specific session
+  Future<List<int>?> getPpgData(String userId, String sessionId) async {
+    if (_database == null) await initialize();
+
+    final result = await _database!.query(
+      'ppg_data',
+      where: 'user_id = ? AND session_id = ?',
+      whereArgs: [userId, sessionId],
+      orderBy: 'timestamp ASC',
+    );
+
+    if (result.isNotEmpty) {
+      final ppgValues = jsonDecode(result.first['ppg_values'] as String) as List;
+      return ppgValues.map((e) => (e as num).toInt()).toList();
+    }
+
+    return null;
+  }
+
+  /// Get all PPG sessions for a user
+  Future<List<Map<String, dynamic>>> getPpgSessions(String userId) async {
+    if (_database == null) await initialize();
+
+    final result = await _database!.query(
+      'ppg_data',
+      where: 'user_id = ?',
+      whereArgs: [userId],
+      orderBy: 'timestamp DESC',
+      distinct: true,
+      columns: ['session_id', 'timestamp', 'device_id'],
+    );
+
+    return result.map((row) => {
+      'session_id': row['session_id'] as String,
+      'timestamp': DateTime.parse(row['timestamp'] as String),
+      'device_id': row['device_id'] as String?,
+    }).toList();
+  }
+
+  /// Get the latest PPG data for a user
+  Future<Map<String, dynamic>?> getLatestPpgData(String userId) async {
+    if (_database == null) await initialize();
+
+    final result = await _database!.query(
+      'ppg_data',
+      where: 'user_id = ?',
+      whereArgs: [userId],
+      orderBy: 'timestamp DESC',
+      limit: 1,
+    );
+
+    if (result.isNotEmpty) {
+      final row = result.first;
+      final ppgValues = jsonDecode(row['ppg_values'] as String) as List;
+      return {
+        'session_id': row['session_id'] as String,
+        'timestamp': DateTime.parse(row['timestamp'] as String),
+        'ppg_values': ppgValues.map((e) => (e as num).toInt()).toList(),
+        'device_id': row['device_id'] as String?,
+      };
+    }
+
+    return null;
+  }
+
+  /// Clear old PPG data (keep only last 5 sessions)
+  Future<void> clearOldPpgData(String userId) async {
+    if (_database == null) await initialize();
+
+    final sessions = await getPpgSessions(userId);
+    if (sessions.length > 5) {
+      final sessionsToDelete = sessions.skip(5).map((s) => s['session_id'] as String).toList();
+      
+      for (final sessionId in sessionsToDelete) {
+        await _database!.delete(
+          'ppg_data',
+          where: 'user_id = ? AND session_id = ?',
+          whereArgs: [userId, sessionId],
+        );
+      }
+      
+      print('LocalStorageService: Cleared ${sessionsToDelete.length} old PPG sessions');
     }
   }
 }

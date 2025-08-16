@@ -256,7 +256,7 @@ class _BloodGlucoseTestScreenState extends State<BloodGlucoseTestScreen> {
             child: Text(
               healthProvider.isMeasuringBloodGlucose
                   ? 'Measuring... (tap Stop below)'
-                  : 'Start BGEM Capture',
+                  : 'Start PPG Measurement',
               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
             ),
           ),
@@ -277,22 +277,18 @@ class _BloodGlucoseTestScreenState extends State<BloodGlucoseTestScreen> {
 
                 // Build and validate frames
                 var packets = healthProvider.takeBgemPacketsSnapshot();
-                if (packets.length < 240) {
+                if (packets.isEmpty) {
                   if (mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(
                         content: Text(
-                          'Need at least 240 seconds of PPG (guide recommendation)',
+                          'No PPG data available. Please start measurement first.',
                         ),
                         backgroundColor: Colors.orange,
                       ),
                     );
                   }
                   return;
-                }
-                // Trim to 240 seconds (guide)
-                if (packets.length > 240) {
-                  packets = packets.sublist(0, 240);
                 }
 
                 // Use stored profile
@@ -319,14 +315,14 @@ class _BloodGlucoseTestScreenState extends State<BloodGlucoseTestScreen> {
                     (profile?.gender ?? 'Male').toLowerCase().startsWith('f')
                     ? 'F'
                     : 'M';
-                final age = (profile?.age ?? 30).clamp(1, 120);
+                final age = (profile?.age ?? 30).clamp(1, 115);
                 final height = ((profile?.height ?? 170.0).round()).clamp(
-                  80,
-                  250,
+                  120,
+                  300,
                 );
                 final weight = ((profile?.weight ?? 60.0).round()).clamp(
-                  20,
-                  300,
+                  30,
+                  200,
                 );
 
                 var ltk = await bgem.ensureRegistered(
@@ -364,6 +360,7 @@ class _BloodGlucoseTestScreenState extends State<BloodGlucoseTestScreen> {
                 final start = (packets.first['timestamp'] as num).toInt();
                 final end = (packets.last['timestamp'] as num).toInt();
 
+                final bluetoothProvider = context.read<BluetoothProvider>();
                 final mid = await bgem.uploadPpg(
                   ltk: ltk,
                   fasting: true,
@@ -371,6 +368,8 @@ class _BloodGlucoseTestScreenState extends State<BloodGlucoseTestScreen> {
                   start: start,
                   end: end,
                   packets: packets,
+                  deviceModel: bluetoothProvider.deviceModelString,
+                  firmwareVersion: bluetoothProvider.deviceFirmwareVersion,
                 );
 
                 if (mid == null) {
@@ -457,9 +456,262 @@ class _BloodGlucoseTestScreenState extends State<BloodGlucoseTestScreen> {
                 side: const BorderSide(color: Color(0xFF4ECDC4)),
                 padding: const EdgeInsets.symmetric(vertical: 14),
               ),
-              child: const Text('Stop and Upload'),
+              child: const Text('Stop Measurement & Send Data'),
             ),
           ),
+
+        ElevatedButton(
+          onPressed: () async {
+            // Get previously captured real PPG data from persistent storage
+            final packets = await healthProvider.getPreviousPpgData();
+            if (packets == null || packets.isEmpty) {
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'No previous PPG data available. Please start measurement first.',
+                    ),
+                    backgroundColor: Colors.orange,
+                  ),
+                );
+              }
+              return;
+            }
+
+            final duration = packets.length; // Each packet is 1 second
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    'Sending ${duration}s of real PPG data to API...',
+                  ),
+                  backgroundColor: Colors.blue,
+                ),
+              );
+            }
+
+            try {
+              // Create BgemService instance
+              final bgem = BgemService();
+
+              // Get device SN for registration
+              final sn = await bgem.getDeviceSn();
+              if (sn == null) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Failed to get device SN'),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                }
+                return;
+              }
+
+              // Get user profile for registration
+              final authProvider = context.read<AuthProvider>();
+              final userId = authProvider.currentUserId;
+              if (userId == null) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('User not authenticated'),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                }
+                return;
+              }
+
+              final profile = await LocalStorageService()
+                  .getUserPersonalProfile(userId);
+              if (profile == null) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('User profile not found'),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                }
+                return;
+              }
+
+              // Register with server
+              final genderStr =
+                  (profile.gender ?? 'Male').toLowerCase() == 'female'
+                  ? 'F'
+                  : 'M';
+              final age = (profile.age ?? 30).clamp(1, 115);
+              final height = ((profile.height ?? 170.0).round()).clamp(
+                120,
+                300,
+              );
+              final weight = ((profile.weight ?? 60.0).round()).clamp(30, 200);
+
+              var ltk = await bgem.ensureRegistered(
+                sn: sn,
+                gender: genderStr,
+                age: age,
+                height: height,
+                weight: weight,
+                familyHistory: false,
+                highCholesterol: false,
+              );
+              if (ltk == null) {
+                ltk = await bgem.ensureRegistered(
+                  sn: sn,
+                  gender: genderStr,
+                  age: age,
+                  height: height,
+                  weight: weight,
+                  familyHistory: true,
+                  highCholesterol: false,
+                );
+              }
+              if (ltk == null) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Registration failed'),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                }
+                return;
+              }
+
+              final start = (packets.first['timestamp'] as num).toInt();
+              final end = (packets.last['timestamp'] as num).toInt();
+
+              final bluetoothProvider = context.read<BluetoothProvider>();
+              final mid = await bgem.uploadPpg(
+                ltk: ltk,
+                fasting: true,
+                within2HrsMeal: false,
+                start: start,
+                end: end,
+                packets: packets,
+                deviceModel: bluetoothProvider.deviceModelString,
+                firmwareVersion: bluetoothProvider.deviceFirmwareVersion,
+              );
+
+              if (mid == null) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Upload failed'),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                }
+                return;
+              }
+
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Upload successful! Message ID: $mid'),
+                    backgroundColor: Colors.green,
+                  ),
+                );
+              }
+
+              // Poll result up to ~90s
+              Map<String, dynamic>? res;
+              for (int i = 0; i < 45; i++) {
+                res = await bgem.requestResult(mid);
+                if (res != null && res.isNotEmpty) break;
+                await Future.delayed(const Duration(seconds: 2));
+              }
+
+              if (!mounted) return;
+              String text = 'No result yet';
+              int? bgValue;
+              if (res != null) {
+                text = res.toString();
+                final map = res;
+                dynamic v;
+                for (final key in [
+                  'bg',
+                  'glucose',
+                  'glu',
+                  'value',
+                  'result',
+                  'bg_value',
+                  'glucose_value',
+                ]) {
+                  if (map.containsKey(key)) {
+                    v = map[key];
+                    break;
+                  }
+                }
+                if (v is num) {
+                  bgValue = v.toInt();
+                } else if (v is String) {
+                  bgValue = int.tryParse(v);
+                } else if (map.containsKey('data') && map['data'] is Map) {
+                  final data = Map<String, dynamic>.from(map['data']);
+                  for (final key in [
+                    'bg',
+                    'glucose',
+                    'glu',
+                    'value',
+                    'bg_value',
+                    'glucose_value',
+                  ]) {
+                    final dv = data[key];
+                    if (dv is num) {
+                      bgValue = dv.toInt();
+                      break;
+                    }
+                    if (dv is String) {
+                      final p = int.tryParse(dv);
+                      if (p != null) {
+                        bgValue = p;
+                        break;
+                      }
+                    }
+                  }
+                }
+              }
+
+              if (bgValue != null) {
+                await healthProvider.saveBloodGlucoseResult(bgValue);
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Blood glucose result: ${bgValue} mg/dL'),
+                      backgroundColor: Colors.green,
+                    ),
+                  );
+                }
+              } else {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        'No blood glucose value found in response: $text',
+                      ),
+                      backgroundColor: Colors.orange,
+                    ),
+                  );
+                }
+              }
+            } catch (e) {
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Error: $e'),
+                    backgroundColor: Colors.red,
+                  ),
+                );
+              }
+            }
+          },
+          child: const Text('Send Stored PPG Data'),
+        ),
+        const SizedBox(height: 8),
       ],
     );
   }

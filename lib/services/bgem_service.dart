@@ -58,8 +58,10 @@ class BgemService {
         // Clamp to demo ranges: age 1-115, height 120-300 cm, weight 30-200 kg
         'age': age.clamp(1, 115).toString(),
         'gender': gender == 'F' ? 'F' : 'M',
-        'weight': weight.clamp(30, 200).toString(),
-        'height': height.clamp(120, 300).toString(),
+        'weight': weight.clamp(30, 200).toInt().toString(),
+        'height': height.clamp(120, 300).toInt().toString(),
+        'family_history': familyHistory ? '1' : '0',
+        'high_cholesterol': highCholesterol ? '1' : '0',
       },
     );
 
@@ -86,6 +88,68 @@ class BgemService {
           'BgemService.ensureRegistered (GET fallback): status=${getResp.statusCode} body=${getResp.body}',
         );
         resp = getResp;
+      } catch (_) {}
+    }
+
+    if ((resp.statusCode == 400 || resp.statusCode == 405) &&
+        uri.scheme == 'https') {
+      // Second fallback: try HTTP instead of HTTPS (some staging gateways)
+      final httpUri = Uri(
+        scheme: 'http',
+        host: 'linktop.ltd',
+        path: '/ppg/reg_psn',
+        queryParameters: {
+          'sn': sn,
+          'age': age.clamp(1, 115).toString(),
+          'gender': gender == 'F' ? 'F' : 'M',
+          'weight': weight.clamp(30, 200).toInt().toString(),
+          'height': height.clamp(120, 300).toInt().toString(),
+          'family_history': familyHistory ? '1' : '0',
+          'high_cholesterol': highCholesterol ? '1' : '0',
+        },
+      );
+      // ignore: avoid_print
+      print('BgemService.ensureRegistered HTTP URL: ${httpUri.toString()}');
+      try {
+        final httpResp = await http.post(httpUri, headers: headers, body: '');
+        // ignore: avoid_print
+        print(
+          'BgemService.ensureRegistered (HTTP): status=${httpResp.statusCode} body=${httpResp.body}',
+        );
+        resp = httpResp;
+      } catch (_) {}
+    }
+
+    if (resp.statusCode == 400 || resp.statusCode == 405) {
+      // Third fallback: send form-encoded fields in body instead of query
+      final formUri = Uri.parse('$_host/ppg/reg_psn');
+      final formHeaders = {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        'Connection': 'close',
+      };
+      final formBody =
+          'sn=${Uri.encodeQueryComponent(sn)}'
+          '&age=${Uri.encodeQueryComponent(age.clamp(1, 115).toString())}'
+          '&gender=${Uri.encodeQueryComponent(gender == 'F' ? 'F' : 'M')}'
+          '&weight=${Uri.encodeQueryComponent(weight.clamp(30, 200).toInt().toString())}'
+          '&height=${Uri.encodeQueryComponent(height.clamp(120, 300).toInt().toString())}'
+          '&family_history=${Uri.encodeQueryComponent(familyHistory ? '1' : '0')}'
+          '&high_cholesterol=${Uri.encodeQueryComponent(highCholesterol ? '1' : '0')}';
+      // ignore: avoid_print
+      print('BgemService.ensureRegistered (FORM) URL: ${formUri.toString()}');
+      // ignore: avoid_print
+      print('BgemService.ensureRegistered (FORM) BODY: $formBody');
+      try {
+        final formResp = await http.post(
+          formUri,
+          headers: formHeaders,
+          body: formBody,
+        );
+        // ignore: avoid_print
+        print(
+          'BgemService.ensureRegistered (FORM): status=${formResp.statusCode} body=${formResp.body}',
+        );
+        resp = formResp;
       } catch (_) {}
     }
 
@@ -121,6 +185,8 @@ class BgemService {
     required int end,
     required List<Map<String, dynamic>>
     packets, // {ppg: List<int>, timestamp: int}
+    String? deviceModel,
+    String? firmwareVersion,
   }) async {
     final uri = Uri.parse(
       '$_host/ppg/new_smp',
@@ -148,6 +214,8 @@ class BgemService {
             },
           )
           .toList(),
+      if (deviceModel != null) 'deviceModel': deviceModel,
+      if (deviceModel != null) 'firmwareVersion': firmwareVersion ?? 'unknown',
     };
     final jsonString = jsonEncode(body);
     final bytes = utf8.encode(jsonString);

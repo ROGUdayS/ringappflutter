@@ -1798,7 +1798,8 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                             "firmwareVersion" to (deviceInfo.firmwareVersion ?: "Unknown"),
                             "deviceSize" to (deviceInfo.productSize ?: -1),
                             "deviceColor" to (deviceInfo.productColor ?: -1),
-                            "chargingMode" to (deviceInfo.chargingMode ?: -1)
+                            "chargingMode" to (deviceInfo.chargingMode ?: -1),
+                            "productModel" to (deviceInfo.productModel ?: -1)
                         )
                         println("BluetoothPlugin: Sending deviceData to Flutter (using cached battery): $deviceData")
                         result.success(deviceData)
@@ -1824,7 +1825,8 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                             "firmwareVersion" to (deviceInfo.firmwareVersion ?: "Unknown"),
                             "deviceSize" to (deviceInfo.productSize ?: -1),
                             "deviceColor" to (deviceInfo.productColor ?: -1),
-                            "chargingMode" to (deviceInfo.chargingMode ?: -1)
+                            "chargingMode" to (deviceInfo.chargingMode ?: -1),
+                            "productModel" to (deviceInfo.productModel ?: -1)
                         )
                         println("BluetoothPlugin: Sending deviceData to Flutter (fresh battery): $deviceData")
                         result.success(deviceData)

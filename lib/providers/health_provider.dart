@@ -97,12 +97,29 @@ class HealthProvider extends ChangeNotifier {
   /// Load all data for the current user
   Future<void> _loadUserData() async {
     if (_currentUserId == null) return;
+    
+    // Load previously saved PPG data
+    await _loadPreviousPpgData();
 
     await _loadTemperatureHistory();
     await _loadSpO2History();
     await _loadHeartRateHistory();
     await _loadBloodGlucoseHistory();
     await _loadLatestReadings();
+  }
+
+  /// Load previously saved PPG data from persistent storage
+  Future<void> _loadPreviousPpgData() async {
+    try {
+      final latestPpgData = await _storageService.getLatestPpgData(_getCurrentUserId());
+      if (latestPpgData != null) {
+        // Restore the session ID and some basic info
+        _currentBgemSessionId = latestPpgData['session_id'] as String;
+        print('HealthProvider: Loaded previous PPG data: $_currentBgemSessionId');
+      }
+    } catch (e) {
+      print('HealthProvider: Error loading previous PPG data: $e');
+    }
   }
 
   /// Load latest readings for the current user
@@ -389,11 +406,13 @@ class HealthProvider extends ChangeNotifier {
   // Aggregate raw packets into 1-second frames of 100 samples
   final List<int> _bgemFrameBuffer = [];
   int? _bgemFrameTsMs;
-  void handleBgemPpgEvent(Map<String, dynamic> event) {
+  void handleBgemPpgEvent(Map<String, dynamic> event) async {
     final ppg = (event['ppg'] as List?)?.cast<int>() ?? [];
     final ts = (event['timestamp'] as num?)?.toInt();
     if (_bgemStartMs == null && ts != null) {
       _bgemStartMs = ts;
+      // Generate unique session ID for this measurement
+      _currentBgemSessionId = 'bgem_${_bgemStartMs}_${_getCurrentUserId()}';
     }
     // Accumulate into frame buffer
     _bgemBufferedPpg.addAll(ppg);
@@ -411,6 +430,12 @@ class HealthProvider extends ChangeNotifier {
       _bgemFrameBuffer.removeRange(0, 100);
       _bgemFrameTsMs = _bgemFrameTsMs! + 1000;
     }
+    
+    // Save PPG data persistently every 10 seconds
+    if (_bgemPackets.length % 10 == 0 && _currentBgemSessionId != null) {
+      await _savePpgDataPersistently();
+    }
+    
     // For user feedback
     _measurementStatus = 'Collecting PPG... (${_bgemPackets.length}s)';
     notifyListeners();
@@ -429,6 +454,7 @@ class HealthProvider extends ChangeNotifier {
   // BGEM buffer and upload helpers
   final List<int> _bgemBufferedPpg = [];
   final List<Map<String, dynamic>> _bgemPackets = [];
+  String? _currentBgemSessionId;
 
   void clearBgemBuffer() {
     _bgemBufferedPpg.clear();
@@ -436,6 +462,7 @@ class HealthProvider extends ChangeNotifier {
     _bgemStartMs = null;
     _bgemFrameBuffer.clear();
     _bgemFrameTsMs = null;
+    _currentBgemSessionId = null;
   }
 
   List<int> takeBgemBufferSnapshot() => List<int>.from(_bgemBufferedPpg);
@@ -457,6 +484,61 @@ class HealthProvider extends ChangeNotifier {
   }
 
   int getBgemPacketCount() => _bgemPackets.length;
+
+  /// Save PPG data persistently to local storage
+  Future<void> _savePpgDataPersistently() async {
+    if (_currentBgemSessionId == null || _bgemPackets.isEmpty) return;
+    
+    try {
+      // Get the latest PPG frame
+      final latestFrame = _bgemPackets.last;
+      final ppgValues = (latestFrame['ppg'] as List).cast<int>();
+      final timestamp = DateTime.fromMillisecondsSinceEpoch(latestFrame['timestamp'] as int);
+      
+      await _storageService.savePpgData(
+        userId: _getCurrentUserId(),
+        sessionId: _currentBgemSessionId!,
+        timestamp: timestamp,
+        ppgValues: ppgValues,
+        deviceId: null, // Will be set when device info is available
+      );
+      
+      print('HealthProvider: Saved PPG data persistently for session $_currentBgemSessionId');
+    } catch (e) {
+      print('HealthProvider: Error saving PPG data persistently: $e');
+    }
+  }
+
+  /// Get previously saved PPG data for reuse
+  Future<List<Map<String, dynamic>>?> getPreviousPpgData() async {
+    try {
+      final latestPpgData = await _storageService.getLatestPpgData(_getCurrentUserId());
+      if (latestPpgData != null) {
+        // Convert the stored PPG data to the format expected by the API
+        final ppgValues = latestPpgData['ppg_values'] as List<int>;
+        final timestamp = latestPpgData['timestamp'] as DateTime;
+        
+        // Create packets in the expected format
+        final packets = <Map<String, dynamic>>[];
+        for (int i = 0; i < ppgValues.length; i += 100) {
+          if (i + 100 <= ppgValues.length) {
+            final frame = ppgValues.sublist(i, i + 100);
+            final frameTimestamp = timestamp.millisecondsSinceEpoch + (i ~/ 100) * 1000;
+            packets.add({
+              'ppg': frame,
+              'timestamp': frameTimestamp,
+            });
+          }
+        }
+        
+        print('HealthProvider: Retrieved ${packets.length} PPG packets from persistent storage');
+        return packets;
+      }
+    } catch (e) {
+      print('HealthProvider: Error getting previous PPG data: $e');
+    }
+    return null;
+  }
 
   Future<void> saveBloodGlucoseResult(int value) async {
     _latestBloodGlucose = value;

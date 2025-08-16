@@ -26,6 +26,7 @@ class BluetoothProvider extends ChangeNotifier {
   String? _deviceSize;
   int? _deviceChargingMode;
   int? _deviceBatteryState;
+  int? _deviceProductModel;
 
   // Scan results
   List<BluetoothDevice> _discoveredDevices = [];
@@ -61,9 +62,25 @@ class BluetoothProvider extends ChangeNotifier {
   String? get deviceSize => _deviceSize;
   int? get deviceChargingMode => _deviceChargingMode;
   int? get deviceBatteryState => _deviceBatteryState;
+  int? get deviceProductModel => _deviceProductModel;
 
   /// Get current charging status as boolean
   bool get isCharging => _deviceBatteryState == 1;
+
+  /// Get device model as string (e.g., "SR23", "SR28")
+  String? get deviceModelString {
+    if (_deviceProductModel == null) return null;
+    switch (_deviceProductModel) {
+      case 51:
+        return 'SR23';
+      case 52:
+        return 'SR28';
+      case 53:
+        return 'SR28C';
+      default:
+        return 'SR${_deviceProductModel}';
+    }
+  }
 
   BluetoothService get bluetoothService =>
       _bluetoothService; // Expose for testing
@@ -958,10 +975,11 @@ class BluetoothProvider extends ChangeNotifier {
       _deviceSize = deviceSizeRaw != null ? deviceSizeRaw.toString() : null;
       _deviceColor = deviceInfo['deviceColor'];
       _deviceChargingMode = deviceInfo['chargingMode'];
+      _deviceProductModel = deviceInfo['productModel'];
       _lastSyncTime = DateTime.now();
 
       print(
-        'BluetoothProvider: Updated device info - Battery: $_connectedDeviceBattery%, Firmware: $_deviceFirmwareVersion, Size: $_deviceSize, Color: $_deviceColor',
+        'BluetoothProvider: Updated device info - Battery: $_connectedDeviceBattery%, Firmware: $_deviceFirmwareVersion, Size: $_deviceSize, Color: $_deviceColor, Model: $_deviceProductModel',
       );
 
       notifyListeners();
