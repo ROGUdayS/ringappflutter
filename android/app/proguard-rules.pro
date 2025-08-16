@@ -20,14 +20,37 @@
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
 
-# NexRing SDK specific rules
--dontwarn com.linktop.oem.OemCertify
+# NexRing SDK V1.4.0 ProGuard Rules
+# Based on the official SDK guide recommendations
 
-# Missing classes from NexRing SDK
--dontwarn com.smartsleep.sleepstaging.HealthData
--dontwarn com.smartsleep.sleepstaging.SleepStagingNative
--dontwarn com.smartsleep.sleepstaging.SleepStagingResult
--dontwarn com.smartsleep.sleepstaging.SleepStagingType
--dontwarn com.smartsleep.sleepstaging.Staging
--dontwarn com.smartsleep.sleepstaging.StagingData
+# Core SDK classes
+-dontwarn androidx.**
+-keep, includedescriptorclasses class lib.linktop.** { *; }
+-keep, includedescriptorclasses interface lib.linktop.** { *; }
+-keep, includedescriptorclasses class com.linktop.** { *; }
+-keep, includedescriptorclasses interface com.linktop.** { *; }
+-keep, includedescriptorclasses class lib.nexvoo.** { *; }
+-keep, includedescriptorclasses interface lib.nexvoo.** { *; }
+
+# Database encryption
+-keep, includedescriptorclasses class net.sqlcipher.** { *; }
+-keep, includedescriptorclasses interface net.sqlcipher.** { *; }
+
+# V1.4.0 External Dependencies
+-keep, includedescriptorclasses class com.ecgalgorithm.** { *; }
+-keep, includedescriptorclasses interface com.ecgalgorithm.** { *; }
+-keep, includedescriptorclasses class com.sleepstaging.** { *; }
+-keep, includedescriptorclasses interface com.sleepstaging.** { *; }
+
+# V1.4.0 BGEM functionality
+-keep, includedescriptorclasses class com.bgem.** { *; }
+-keep, includedescriptorclasses interface com.bgem.** { *; }
+
+# V1.4.0 OEM Authentication (renamed from oemCerti to oemAuth)
+-keep, includedescriptorclasses class com.linktop.oem.** { *; }
+-keep, includedescriptorclasses interface com.linktop.oem.** { *; }
+
+# Legacy support (keeping for backward compatibility)
+-dontwarn com.linktop.oem.OemCertify
+-dontwarn com.smartsleep.sleepstaging.**
 -dontwarn lib.smart.oem.OemAuth 

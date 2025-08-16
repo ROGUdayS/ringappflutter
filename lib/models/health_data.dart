@@ -1,4 +1,4 @@
-import 'dart:convert';
+// import 'dart:convert';
 import 'package:flutter/material.dart';
 
 /// Base class for all health readings
@@ -70,6 +70,38 @@ class SpO2Reading extends HealthReading {
       timestamp: DateTime.parse(json['timestamp'] as String),
       userId: json['userId'] as String,
       spo2: json['spo2'] as int,
+      deviceId: json['deviceId'] as String?,
+    );
+  }
+}
+
+/// Blood glucose reading data model (mg/dL)
+class BloodGlucoseReading extends HealthReading {
+  final int glucoseMgPerDl;
+  final String? deviceId;
+
+  BloodGlucoseReading({
+    required super.timestamp,
+    required super.userId,
+    required this.glucoseMgPerDl,
+    this.deviceId,
+  });
+
+  @override
+  Map<String, dynamic> toJson() {
+    return {
+      'timestamp': timestamp.toIso8601String(),
+      'userId': userId,
+      'glucoseMgPerDl': glucoseMgPerDl,
+      'deviceId': deviceId,
+    };
+  }
+
+  factory BloodGlucoseReading.fromJson(Map<String, dynamic> json) {
+    return BloodGlucoseReading(
+      timestamp: DateTime.parse(json['timestamp'] as String),
+      userId: json['userId'] as String,
+      glucoseMgPerDl: json['glucoseMgPerDl'] as int,
       deviceId: json['deviceId'] as String?,
     );
   }

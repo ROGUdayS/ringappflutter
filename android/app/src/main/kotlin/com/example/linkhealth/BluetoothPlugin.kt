@@ -99,6 +99,9 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
     private var connectionEventSink: EventChannel.EventSink? = null
     private var nexringEventsEventSink: EventChannel.EventSink? = null
     
+    // OEM Authentication Manager
+    private lateinit var oemAuthenticationManager: OemAuthenticationManager
+    
     // Auto-reconnection properties
     private var isAutoReconnecting = false
     private var autoReconnectAttempts = 0
@@ -151,6 +154,34 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         context = binding.applicationContext
         setupChannels(binding.binaryMessenger)
+        
+        // Initialize OEM Authentication Manager
+        oemAuthenticationManager = OemAuthenticationManager()
+        oemAuthenticationManager.setListener(object : OemAuthenticationManager.OemAuthenticationListener {
+            override fun onAuthenticationSuccess() {
+                Log.i("BluetoothPlugin", "OEM authentication successful")
+                // Proceed with timestamp sync after successful authentication
+                performTimestampSyncAfterAuthentication()
+            }
+            
+            override fun onAuthenticationFailed(errorCode: Int, errorMessage: String) {
+                Log.e("BluetoothPlugin", "OEM authentication failed: $errorMessage")
+                // Handle authentication failure
+                handleOemAuthenticationFailure(errorCode, errorMessage)
+            }
+            
+            override fun onAuthenticationNotRequired() {
+                Log.i("BluetoothPlugin", "OEM authentication not required")
+                // Complete device setup without authentication
+                completeDeviceSetupWithoutAuthentication()
+            }
+            
+            override fun onAuthenticationProgress(step: Int, message: String) {
+                Log.d("BluetoothPlugin", "OEM authentication progress - Step $step: $message")
+                // Send progress updates to Flutter if needed
+                sendOemAuthenticationProgress(step, message)
+            }
+        })
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
@@ -162,6 +193,288 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
         
         // Clean up Bluetooth connections
         disconnectGatt()
+    }
+    
+    // MARK: - OEM Authentication Helper Methods
+    
+    /**
+     * Perform timestamp sync after successful OEM authentication or when authentication is not required
+     */
+    private fun performTimestampSyncAfterAuthentication() {
+        try {
+            Log.i("BluetoothPlugin", "Performing timestamp sync after authentication...")
+            val currentTimestamp = System.currentTimeMillis()
+            
+            NexRingManager.get().settingsApi().timestampSync(currentTimestamp) { syncResult ->
+                if (syncResult == 0) {
+                    Log.i("BluetoothPlugin", "Timestamp sync successful after authentication")
+                    // Continue with device setup after successful timestamp sync
+                    completeDeviceSetupAfterAuthentication()
+                } else {
+                    Log.w("BluetoothPlugin", "Timestamp sync failed after authentication: $syncResult")
+                    // Still continue with device setup as authentication was successful
+                    completeDeviceSetupAfterAuthentication()
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("BluetoothPlugin", "Error during timestamp sync after authentication: ${e.message}")
+            // Still continue with device setup as authentication was successful
+            completeDeviceSetupAfterAuthentication()
+        }
+    }
+    
+    /**
+     * Complete device setup after successful OEM authentication and timestamp sync
+     */
+    private fun completeDeviceSetupAfterAuthentication() {
+        try {
+            Log.i("BluetoothPlugin", "Completing device setup after authentication...")
+            
+            // Get device API
+            val deviceApi = NexRingManager.get().deviceApi()
+            Log.i("BluetoothPlugin", "Device API obtained successfully after authentication")
+            
+            // Send connected state after successful SDK setup
+            Log.i("BluetoothPlugin", "SDK setup complete, sending connected state")
+            sendConnectionState("connected")
+            
+            // Note: PPG listener is already set up in the class implementation
+            Log.i("BluetoothPlugin", "PPG readings listener already set up in class")
+            
+            // Trigger app launch workflow after SDK is ready (equivalent to onBleReady)
+            triggerAppLaunchWorkflow()
+            
+            // Device is now ready for use
+            sendDeviceReadyEvent()
+            
+        } catch (e: Exception) {
+            Log.e("BluetoothPlugin", "Error during device setup after authentication: ${e.message}")
+            e.printStackTrace()
+        }
+    }
+    
+    /**
+     * Complete device setup when OEM authentication is not required
+     */
+    private fun completeDeviceSetupWithoutAuthentication() {
+        try {
+            Log.i("BluetoothPlugin", "Completing device setup without authentication...")
+            
+            // Get device API
+            val deviceApi = NexRingManager.get().deviceApi()
+            Log.i("BluetoothPlugin", "Device API obtained successfully without authentication")
+            
+            // Send connected state after successful SDK setup
+            Log.i("BluetoothPlugin", "SDK setup complete, sending connected state")
+            sendConnectionState("connected")
+            
+            // Note: PPG listener is already set up in the class implementation
+            Log.i("BluetoothPlugin", "PPG readings listener already set up in class")
+            
+            // Trigger app launch workflow after SDK is ready (equivalent to onBleReady)
+            triggerAppLaunchWorkflow()
+            
+            // Device is now ready for use
+            sendDeviceReadyEvent()
+            
+        } catch (e: Exception) {
+            Log.e("BluetoothPlugin", "Error during device setup without authentication: ${e.message}")
+            e.printStackTrace()
+        }
+    }
+    
+    /**
+     * Handle OEM authentication failure
+     */
+    private fun handleOemAuthenticationFailure(errorCode: Int, errorMessage: String) {
+        Log.e("BluetoothPlugin", "OEM authentication failed - Code: $errorCode, Message: $errorMessage")
+        
+        // Send authentication failure event to Flutter on main thread
+        mainHandler.post {
+            try {
+                val failureData = mapOf(
+                    "errorCode" to errorCode,
+                    "errorMessage" to errorMessage,
+                    "timestamp" to System.currentTimeMillis()
+                )
+                
+                nexringEventsEventSink?.success(mapOf(
+                    "type" to "oem_authentication_failed",
+                    "data" to failureData
+                ))
+            } catch (e: Exception) {
+                Log.e("BluetoothPlugin", "Error sending OEM authentication failure event: ${e.message}")
+            }
+        }
+        
+        // Optionally disconnect the device if authentication fails
+        // disconnectGatt()
+    }
+    
+    /**
+     * Send OEM authentication progress updates to Flutter
+     */
+    private fun sendOemAuthenticationProgress(step: Int, message: String) {
+        // Ensure we're on the main thread when sending events to Flutter
+        mainHandler.post {
+            try {
+                val progressData = mapOf(
+                    "step" to step,
+                    "message" to message,
+                    "stepDescription" to oemAuthenticationManager.getStepDescription(step),
+                    "timestamp" to System.currentTimeMillis()
+                )
+                
+                nexringEventsEventSink?.success(mapOf(
+                    "type" to "oem_authentication_progress",
+                    "data" to progressData
+                ))
+            } catch (e: Exception) {
+                Log.e("BluetoothPlugin", "Error sending OEM authentication progress: ${e.message}")
+            }
+        }
+    }
+    
+    /**
+     * Send device ready event to Flutter
+     */
+    private fun sendDeviceReadyEvent() {
+        Log.i("BluetoothPlugin", "Device is ready for use")
+        
+        // Ensure we're on the main thread when sending events to Flutter
+        mainHandler.post {
+            try {
+                nexringEventsEventSink?.success(mapOf(
+                    "type" to "device_ready",
+                    "data" to mapOf(
+                        "timestamp" to System.currentTimeMillis(),
+                        "authenticated" to oemAuthenticationManager.isAuthenticated()
+                    )
+                ))
+            } catch (e: Exception) {
+                Log.e("BluetoothPlugin", "Error sending device ready event: ${e.message}")
+            }
+        }
+    }
+    
+    /**
+     * Manually check OEM authentication status for debugging
+     */
+    fun checkOemAuthenticationStatusManually() {
+        try {
+            Log.i("BluetoothPlugin", "=== OEM AUTHENTICATION STATUS CHECK ===")
+            Log.i("BluetoothPlugin", "Checking if NexRingManager is available...")
+            
+            if (NexRingManager.get() == null) {
+                Log.e("BluetoothPlugin", "❌ NexRingManager is NULL - SDK not initialized!")
+                return
+            }
+            
+            Log.i("BluetoothPlugin", "✅ NexRingManager is available")
+            Log.i("BluetoothPlugin", "Checking if SecurityApi is available...")
+            
+            val securityApi = NexRingManager.get().securityApi()
+            if (securityApi == null) {
+                Log.e("BluetoothPlugin", "❌ SecurityApi is NULL - cannot check OEM status!")
+                return
+            }
+            
+            Log.i("BluetoothPlugin", "✅ SecurityApi is available")
+            Log.i("BluetoothPlugin", "Calling checkOemAuthenticationStatus...")
+            
+            // Set a timeout for the OEM status check
+            val timeoutHandler = Handler(Looper.getMainLooper())
+            val timeoutRunnable = Runnable {
+                Log.e("BluetoothPlugin", "❌ OEM authentication status check TIMEOUT - no response from SDK!")
+                mainHandler.post {
+                    try {
+                        nexringEventsEventSink?.success(mapOf(
+                            "type" to "oem_authentication_status_timeout",
+                            "data" to mapOf(
+                                "message" to "OEM authentication status check timed out - SDK not responding",
+                                "timestamp" to System.currentTimeMillis()
+                            )
+                        ))
+                    } catch (e: Exception) {
+                        Log.e("BluetoothPlugin", "Error sending OEM timeout event: ${e.message}")
+                    }
+                }
+            }
+            
+            // Set 10 second timeout
+            timeoutHandler.postDelayed(timeoutRunnable, 10000)
+            
+            securityApi.checkOemAuthenticationStatus { isEnabled ->
+                // Cancel timeout since we got a response
+                timeoutHandler.removeCallbacks(timeoutRunnable)
+                
+                Log.i("BluetoothPlugin", "=== OEM AUTHENTICATION STATUS RESULT ===")
+                Log.i("BluetoothPlugin", "SDK Response: isEnabled = $isEnabled")
+                
+                if (isEnabled) {
+                    Log.w("BluetoothPlugin", "⚠️ OEM authentication IS REQUIRED on this device!")
+                    Log.w("BluetoothPlugin", "⚠️ Core measurement functionalities may not work without authentication!")
+                    Log.w("BluetoothPlugin", "⚠️ Device will be in restricted mode until authenticated!")
+                    
+                    // Send warning to Flutter
+                    mainHandler.post {
+                        try {
+                            nexringEventsEventSink?.success(mapOf(
+                                "type" to "oem_authentication_required",
+                                "data" to mapOf(
+                                    "message" to "OEM authentication is required on this device",
+                                    "isRequired" to true,
+                                    "timestamp" to System.currentTimeMillis()
+                                )
+                            ))
+                        } catch (e: Exception) {
+                            Log.e("BluetoothPlugin", "Error sending OEM authentication required event: ${e.message}")
+                        }
+                    }
+                } else {
+                    Log.i("BluetoothPlugin", "✅ OEM authentication is NOT required on this device")
+                    Log.i("BluetoothPlugin", "✅ Device should work normally without authentication")
+                    
+                    // Send success to Flutter
+                    mainHandler.post {
+                        try {
+                            nexringEventsEventSink?.success(mapOf(
+                                "type" to "oem_authentication_not_required",
+                                "data" to mapOf(
+                                    "message" to "OEM authentication is not required on this device",
+                                    "isRequired" to false,
+                                    "timestamp" to System.currentTimeMillis()
+                                )
+                            ))
+                        } catch (e: Exception) {
+                            Log.e("BluetoothPlugin", "Error sending OEM not required event: ${e.message}")
+                        }
+                    }
+                }
+                
+                Log.i("BluetoothPlugin", "=== OEM STATUS CHECK COMPLETED ===")
+            }
+            
+        } catch (e: Exception) {
+            Log.e("BluetoothPlugin", "❌ EXCEPTION during OEM authentication status check: ${e.message}")
+            e.printStackTrace()
+            
+            // Send error to Flutter
+            mainHandler.post {
+                try {
+                    nexringEventsEventSink?.success(mapOf(
+                        "type" to "oem_authentication_status_error",
+                        "data" to mapOf(
+                            "message" to "Exception during OEM status check: ${e.message}",
+                            "error" to e.message,
+                            "timestamp" to System.currentTimeMillis()
+                        )
+                    ))
+                } catch (e2: Exception) {
+                    Log.e("BluetoothPlugin", "Error sending OEM error event: ${e2.message}")
+                }
+            }
+        }
     }
 
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
@@ -298,7 +611,216 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             "setSpOMeasurementParam" -> setSpoMeasurementParam(call, result)
             "getHeartRateHistory" -> getHeartRateHistory(call, result)
             "getTemperatureHistory" -> getTemperatureHistory(call, result)
+            "measureBloodGlucose" -> measureBloodGlucose(result) // legacy one-shot (demo)
+            "startBloodGlucosePPG" -> startBloodGlucosePPG(result)
+            "endBloodGlucosePPG" -> endBloodGlucosePPG(result)
+            "getDeviceSN" -> getDeviceSN(result)
+            "checkOemAuthenticationStatus" -> {
+                checkOemAuthenticationStatusManually()
+                result.success("OEM authentication status check initiated")
+            }
+            "getOemAuthenticationStatus" -> {
+                val status = mapOf(
+                    "isAuthenticated" to oemAuthenticationManager.isAuthenticated(),
+                    "isAuthenticationInProgress" to oemAuthenticationManager.isAuthenticationInProgress(),
+                    "currentStep" to oemAuthenticationManager.getCurrentStep(),
+                    "stepDescription" to oemAuthenticationManager.getStepDescription(oemAuthenticationManager.getCurrentStep())
+                )
+                result.success(status)
+            }
             else -> result.notImplemented()
+        }
+    }
+
+    private var isCollectingBGEMPPG = false
+
+    // --- BGEM blood glucose: simplified flow returning a demo result (legacy) ---
+    private fun measureBloodGlucose(result: Result) {
+        try {
+            println("BluetoothPlugin: measureBloodGlucose called")
+
+            if (connectedDevice == null) {
+                result.error("BGEM_ERROR", "No device connected", null)
+                return
+            }
+
+            // Start receiving PPG data tailored for BGEM per docs (GREEN, 100Hz)
+            NexRingManager.get().healthApi().startReceivePPGData(
+                PPG_LED_GREEN,
+                true,
+                PPG_SPS_100,
+                { startCode ->
+                    println("BluetoothPlugin: BGEM PPG start result: $startCode")
+                },
+                { sensorValues ->
+                    // In production, accumulate PPG and upload to server for glucose
+                    // Here we end collection quickly and return a demo value
+                    try {
+                        NexRingManager.get().healthApi().endReceivePPGData { endCode ->
+                            println("BluetoothPlugin: BGEM PPG ended with: $endCode")
+                        }
+                    } catch (_: Exception) {}
+
+                    // Demo: return a mid-range glucose value
+                    mainHandler.post {
+                        result.success(105)
+                    }
+                },
+                { status ->
+                    val (isWorn, isBrightnessAdjusting) = status
+                    println("BluetoothPlugin: BGEM status - worn: $isWorn, adj: $isBrightnessAdjusting")
+                }
+            )
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error in measureBloodGlucose: ${e.message}")
+            result.error("BGEM_ERROR", "Exception during BGEM measurement", e.message)
+        }
+    }
+
+    // --- BGEM PPG streaming start ---
+    private fun startBloodGlucosePPG(result: Result) {
+        try {
+            println("BluetoothPlugin: startBloodGlucosePPG called")
+            if (connectedDevice == null) {
+                result.error("BGEM_ERROR", "No device connected", null)
+                return
+            }
+            if (isCollectingBGEMPPG) {
+                println("BluetoothPlugin: BGEM PPG is already collecting")
+                result.success(true)
+                return
+            }
+
+            isCollectingBGEMPPG = true
+
+            // Prefer BGEM-optimized API if present; fallback to generic PPG GREEN@100Hz
+            var started = false
+            try {
+                val method = NexRingManager.get().healthApi()::class.java.methods.firstOrNull { it.name == "startReceivePPGDataForBGEM" }
+                if (method != null) {
+                    println("BluetoothPlugin: Using startReceivePPGDataForBGEM API")
+                    // Signature: ( (Int)->Unit , (IntArray)->Unit , ((Boolean,Boolean))->Unit )
+                    @Suppress("UNCHECKED_CAST")
+                    method.invoke(
+                        NexRingManager.get().healthApi(),
+                        { code: Int -> println("BluetoothPlugin: BGEM start result: $code") },
+                        { values: IntArray ->
+                            if (!isCollectingBGEMPPG) return@invoke
+                            sendNexRingEvent(mapOf(
+                                "type" to "bgemPpg",
+                                "ppg" to values.toList(),
+                                "timestamp" to System.currentTimeMillis()
+                            ))
+                        },
+                        { status: Pair<Boolean, Boolean> ->
+                            sendNexRingEvent(mapOf(
+                                "type" to "bgemStatus",
+                                "worn" to status.first,
+                                "adjusting" to status.second,
+                            ))
+                        }
+                    )
+                    started = true
+                }
+            } catch (e: Exception) {
+                println("BluetoothPlugin: startReceivePPGDataForBGEM not available: ${e.message}")
+            }
+
+            if (!started) {
+                println("BluetoothPlugin: Falling back to startReceivePPGData GREEN@100Hz")
+                NexRingManager.get().healthApi().startReceivePPGData(
+                    PPG_LED_GREEN,
+                    true,
+                    PPG_SPS_100,
+                    { code -> println("BluetoothPlugin: BGEM fallback start result: $code") },
+                    { sensorValues ->
+                        if (!isCollectingBGEMPPG) return@startReceivePPGData
+                        sendNexRingEvent(mapOf(
+                            "type" to "bgemPpg",
+                            "ppg" to sensorValues.toList(),
+                            "timestamp" to System.currentTimeMillis()
+                        ))
+                    },
+                    { status ->
+                        val (isWorn, isAdjusting) = status
+                        sendNexRingEvent(mapOf(
+                            "type" to "bgemStatus",
+                            "worn" to isWorn,
+                            "adjusting" to isAdjusting,
+                        ))
+                    }
+                )
+            }
+
+            result.success(true)
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error in startBloodGlucosePPG: ${e.message}")
+            isCollectingBGEMPPG = false
+            result.error("BGEM_ERROR", "Failed to start BGEM PPG", e.message)
+        }
+    }
+
+    // --- BGEM PPG streaming end ---
+    private fun endBloodGlucosePPG(result: Result) {
+        try {
+            println("BluetoothPlugin: endBloodGlucosePPG called")
+            if (!isCollectingBGEMPPG) {
+                result.success(true)
+                return
+            }
+
+            isCollectingBGEMPPG = false
+
+            var ended = false
+            try {
+                val method = NexRingManager.get().healthApi()::class.java.methods.firstOrNull { it.name == "endReceivePPGDataForBGEM" }
+                if (method != null) {
+                    println("BluetoothPlugin: Using endReceivePPGDataForBGEM API")
+                    @Suppress("UNCHECKED_CAST")
+                    method.invoke(NexRingManager.get().healthApi(), { code: Int ->
+                        println("BluetoothPlugin: endReceivePPGDataForBGEM result: $code")
+                    })
+                    ended = true
+                }
+            } catch (e: Exception) {
+                println("BluetoothPlugin: endReceivePPGDataForBGEM not available: ${e.message}")
+            }
+
+            if (!ended) {
+                NexRingManager.get().healthApi().endReceivePPGData { code ->
+                    println("BluetoothPlugin: endReceivePPGData result: $code")
+                }
+            }
+
+            result.success(true)
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error in endBloodGlucosePPG: ${e.message}")
+            result.error("BGEM_ERROR", "Failed to end BGEM PPG", e.message)
+        }
+    }
+
+    private fun getDeviceSN(result: Result) {
+        try {
+            println("BluetoothPlugin: getDeviceSN called")
+            if (connectedDevice == null) {
+                result.error("SN_ERROR", "No device connected", null)
+                return
+            }
+            val responded = java.util.concurrent.atomic.AtomicBoolean(false)
+            NexRingManager.get().deviceApi().getSN { sn ->
+                // Ensure single reply on UI thread
+                mainHandler.post {
+                    if (responded.compareAndSet(false, true)) {
+                        println("BluetoothPlugin: Device SN: $sn")
+                        result.success(sn)
+                    } else {
+                        println("BluetoothPlugin: getDeviceSN callback invoked multiple times; ignoring duplicate")
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            println("BluetoothPlugin: Error getting SN: ${e.message}")
+            result.error("SN_ERROR", "Failed to get device SN", e.message)
         }
     }
 
@@ -842,83 +1364,12 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                                 NexRingManager.get().registerRingService()
                                 println("BluetoothPlugin: registerRingService called successfully")
                                 
-                                // Get device API immediately after setup
-                                try {
-                                    val deviceApi = NexRingManager.get().deviceApi()
-                                    println("BluetoothPlugin: Device API obtained successfully after manual setup")
-                                    
-                                    // Only send connected state after successful SDK setup
-                                    println("BluetoothPlugin: SDK setup complete, sending connected state")
-                                    sendConnectionState("connected")
-                                    
-                                    // Note: PPG listener is already set up in the class implementation
-                                    println("BluetoothPlugin: PPG readings listener already set up in class")
-                                    
-                                    // Trigger app launch workflow after SDK is ready (equivalent to onBleReady)
-                                    triggerAppLaunchWorkflow()
-                                    
-                                    // Immediately request battery status for real-time charging state
-                                    try {
-                                        deviceApi.getBatteryInfo { batteryInfo ->
-                                            if (batteryInfo != null) {
-                                                println("BluetoothPlugin: Initial battery check - Level: ${batteryInfo.level}, State: ${batteryInfo.state}")
-                                                
-                                                // Send battery update to Flutter immediately
-                                                val batteryData = mapOf(
-                                                    "type" to "batteryUpdate",
-                                                    "deviceId" to connectedDevice,
-                                                    "batteryLevel" to (batteryInfo.level ?: -1),
-                                                    "batteryState" to (batteryInfo.state ?: -1),
-                                                    "voltage" to (batteryInfo.voltage ?: -1)
-                                                )
-                                                
-                                                mainHandler.post {
-                                                    connectionEventSink?.success(batteryData)
-                                                }
-                                            }
-                                        }
-                                    } catch (e: Exception) {
-                                        println("BluetoothPlugin: Error in initial battery check: ${e.message}")
-                                    }
-                                    
-                                    // Check if device is already bound
-                                    val boundDeviceId = getBoundDeviceIdFromPreferences()
-                                    if (boundDeviceId != null && boundDeviceId == connectedDevice) {
-                                        println("BluetoothPlugin: Device is already bound according to preferences")
-                                        // Device is already bound, start battery monitoring
-                                        startAutomaticBatteryMonitoring()
-                                    } else {
-                                        println("BluetoothPlugin: Device not bound, attempting to bind during connection...")
-                                        // This is initial connection - bind the device
-                                        deviceApi.bind { bindResult ->
-                                            println("BluetoothPlugin: Connection-time bind callback result: $bindResult")
-                                            if (bindResult == 0) {
-                                                println("BluetoothPlugin: Device bound successfully during connection")
-                                                // Store binding state in SharedPreferences
-                                                storeBoundDeviceIdInPreferences(connectedDevice ?: "")
-                                                // Start battery monitoring after successful binding
-                                                startAutomaticBatteryMonitoring()
-                                            } else {
-                                                println("BluetoothPlugin: Device binding failed during connection with result: $bindResult")
-                                                // If binding fails with -1, it might already be bound
-                                                if (bindResult == -1) {
-                                                    println("BluetoothPlugin: Binding failed with -1, device might already be bound")
-                                                    // Store binding state anyway since the device is connected
-                                                    storeBoundDeviceIdInPreferences(connectedDevice ?: "")
-                                                    // Start battery monitoring since device is considered bound
-                                                    startAutomaticBatteryMonitoring()
-                                                }
-                                            }
-                                        }
-                                    }
-                                } catch (e: Exception) {
-                                        println("BluetoothPlugin: Error during connection-time setup: ${e.message}")
-                                        println("BluetoothPlugin: Sending disconnected state due to setup failure")
-                                        sendConnectionState("disconnected")
-                                        connectedDevice = null
-                                        disconnectGatt()
-                                        e.printStackTrace()
-                                    }
+                                // Start OEM authentication process after ring service registration
+                                println("BluetoothPlugin: Starting OEM authentication process...")
+                                oemAuthenticationManager.startAuthentication()
+                                
+                                // Note: The rest of the setup will continue after OEM authentication completes
+                                // via the OemAuthenticationManager listener callbacks
                             } catch (e: Exception) {
                                 println("BluetoothPlugin: Error in manual SDK setup")
                                 println("BluetoothPlugin: Sending disconnected state due to SDK setup failure")
@@ -5471,7 +5922,14 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
     }
 
     private fun sendNexRingEvent(eventData: Map<String, Any>) {
-        nexringEventsEventSink?.success(eventData)
+        // Ensure UI thread for EventChannel
+        mainHandler.post {
+            try {
+                nexringEventsEventSink?.success(eventData)
+            } catch (e: Exception) {
+                println("BluetoothPlugin: Error sending event to Flutter: ${e.message}")
+            }
+        }
     }
     
 }

@@ -4,8 +4,8 @@ import '../services/nexring_service.dart';
 import '../services/binding_service.dart';
 import '../services/health_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:provider/provider.dart';
-import 'health_provider.dart';
+// import 'package:provider/provider.dart';
+// import 'health_provider.dart';
 
 class IOSConnectionProvider extends ChangeNotifier {
   final NexRingService _nexRingService = NexRingService();

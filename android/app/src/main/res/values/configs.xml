@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- OEM Authentication Configuration -->
+    <!-- Add your OEM manufacturer name to this array -->
+    <!-- This is required for OEM authentication if enabled on the device -->
+    <string-array name="oem_array">
+        <item>Linktop</item>
+        <!-- Add additional OEM names if needed -->
+    </string-array>
+    
+    <!-- Other configuration values can be added here -->
+    <string name="measurement_interval_default" translatable="false">0</string>
+</resources>

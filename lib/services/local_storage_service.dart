@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/foundation.dart';
+// import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart' as path;
@@ -9,7 +9,7 @@ import '../models/health_data.dart';
 
 class LocalStorageService {
   static const String _dbName = 'health_data.db';
-  static const int _dbVersion = 1;
+  static const int _dbVersion = 2;
 
   // SharedPreferences keys
   static const String _userProfileKey = 'user_health_profile';
@@ -80,6 +80,18 @@ class LocalStorageService {
       )
     ''');
 
+    // Blood glucose readings table
+    await db.execute('''
+      CREATE TABLE blood_glucose_readings (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL,
+        timestamp TEXT NOT NULL,
+        glucose_mg_per_dl INTEGER NOT NULL,
+        device_id TEXT,
+        created_at TEXT NOT NULL
+      )
+    ''');
+
     // Health snapshots table
     await db.execute('''
       CREATE TABLE health_snapshots (
@@ -109,13 +121,30 @@ class LocalStorageService {
     await db.execute(
       'CREATE INDEX idx_snapshot_user_timestamp ON health_snapshots(user_id, timestamp)',
     );
+    await db.execute(
+      'CREATE INDEX idx_bg_user_timestamp ON blood_glucose_readings(user_id, timestamp)',
+    );
   }
 
   /// Handle database upgrades
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
     // Handle future database schema changes here
-    if (oldVersion < newVersion) {
-      // Add migration logic here when needed
+    if (oldVersion < 2) {
+      try {
+        await db.execute('''
+          CREATE TABLE IF NOT EXISTS blood_glucose_readings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id TEXT NOT NULL,
+            timestamp TEXT NOT NULL,
+            glucose_mg_per_dl INTEGER NOT NULL,
+            device_id TEXT,
+            created_at TEXT NOT NULL
+          )
+        ''');
+        await db.execute(
+          'CREATE INDEX IF NOT EXISTS idx_bg_user_timestamp ON blood_glucose_readings(user_id, timestamp)',
+        );
+      } catch (_) {}
     }
   }
 
@@ -168,6 +197,21 @@ class LocalStorageService {
     });
 
     print('LocalStorageService: Heart rate reading saved successfully');
+    await _updateUserProfile(reading.userId, reading.deviceId);
+  }
+
+  /// Save blood glucose reading
+  Future<void> saveBloodGlucoseReading(BloodGlucoseReading reading) async {
+    if (_database == null) await initialize();
+
+    await _database!.insert('blood_glucose_readings', {
+      'user_id': reading.userId,
+      'timestamp': reading.timestamp.toIso8601String(),
+      'glucose_mg_per_dl': reading.glucoseMgPerDl,
+      'device_id': reading.deviceId,
+      'created_at': DateTime.now().toIso8601String(),
+    });
+
     await _updateUserProfile(reading.userId, reading.deviceId);
   }
 
@@ -319,6 +363,46 @@ class LocalStorageService {
     });
   }
 
+  /// Get blood glucose readings for a user
+  Future<List<BloodGlucoseReading>> getBloodGlucoseReadings(
+    String userId, {
+    int limit = 100,
+    DateTime? startDate,
+    DateTime? endDate,
+  }) async {
+    if (_database == null) await initialize();
+
+    String whereClause = 'user_id = ?';
+    List<dynamic> whereArgs = [userId];
+
+    if (startDate != null) {
+      whereClause += ' AND timestamp >= ?';
+      whereArgs.add(startDate.toIso8601String());
+    }
+
+    if (endDate != null) {
+      whereClause += ' AND timestamp <= ?';
+      whereArgs.add(endDate.toIso8601String());
+    }
+
+    final List<Map<String, dynamic>> maps = await _database!.query(
+      'blood_glucose_readings',
+      where: whereClause,
+      whereArgs: whereArgs,
+      orderBy: 'timestamp DESC',
+      limit: limit,
+    );
+
+    return List.generate(maps.length, (i) {
+      return BloodGlucoseReading(
+        timestamp: DateTime.parse(maps[i]['timestamp']),
+        userId: maps[i]['user_id'],
+        glucoseMgPerDl: maps[i]['glucose_mg_per_dl'],
+        deviceId: maps[i]['device_id'],
+      );
+    });
+  }
+
   /// Get health snapshots for a user
   Future<List<HealthDataSnapshot>> getHealthSnapshots(
     String userId, {
@@ -394,6 +478,15 @@ class LocalStorageService {
       limit: 1,
     );
 
+    // Get latest blood glucose
+    final bgResult = await _database!.query(
+      'blood_glucose_readings',
+      where: 'user_id = ?',
+      whereArgs: [userId],
+      orderBy: 'timestamp DESC',
+      limit: 1,
+    );
+
     return {
       'temperature': tempResult.isNotEmpty
           ? TemperatureReading(
@@ -421,6 +514,14 @@ class LocalStorageService {
               userId: hrResult.first['user_id'] as String,
               heartRate: hrResult.first['heart_rate'] as int,
               deviceId: hrResult.first['device_id'] as String?,
+            )
+          : null,
+      'bloodGlucose': bgResult.isNotEmpty
+          ? BloodGlucoseReading(
+              timestamp: DateTime.parse(bgResult.first['timestamp'] as String),
+              userId: bgResult.first['user_id'] as String,
+              glucoseMgPerDl: bgResult.first['glucose_mg_per_dl'] as int,
+              deviceId: bgResult.first['device_id'] as String?,
             )
           : null,
     };
@@ -486,6 +587,12 @@ class LocalStorageService {
 
     await _database!.delete(
       'heart_rate_readings',
+      where: 'user_id = ?',
+      whereArgs: [userId],
+    );
+
+    await _database!.delete(
+      'blood_glucose_readings',
       where: 'user_id = ?',
       whereArgs: [userId],
     );

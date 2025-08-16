@@ -187,6 +187,8 @@ class _HealthChartWidgetState extends State<HealthChartWidget> {
         y = reading.spo2.toDouble();
       } else if (reading is TemperatureReading) {
         y = reading.temperature;
+      } else if (reading is BloodGlucoseReading) {
+        y = reading.glucoseMgPerDl.toDouble();
       }
 
       // Only add valid data points
@@ -393,6 +395,8 @@ class _HealthChartWidgetState extends State<HealthChartWidget> {
                               } else if (dataPoint is TemperatureReading) {
                                 value =
                                     '${dataPoint.temperature.toStringAsFixed(1)}°C';
+                              } else if (dataPoint is BloodGlucoseReading) {
+                                value = '${dataPoint.glucoseMgPerDl} mg/dL';
                               }
 
                               return LineTooltipItem(

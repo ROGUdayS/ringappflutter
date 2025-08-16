@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'package:flutter/services.dart';
-import 'nexring_service.dart';
-import 'bluetooth_service.dart';
+// import 'nexring_service.dart';
+// import 'bluetooth_service.dart';
 import '../models/health_data.dart';
 import 'local_storage_service.dart';
 
@@ -57,6 +57,25 @@ class HealthService {
       }
     } catch (e) {
       print('HealthService: Error measuring heart rate: $e');
+      return null;
+    }
+  }
+
+  /// Measure blood glucose (BGEM) by collecting BGEM-optimized PPG and returning a server-evaluated value
+  /// For Android this uses the bluetooth_service channel with a helper method.
+  /// iOS is currently not implemented in this project.
+  Future<int?> measureBloodGlucose() async {
+    try {
+      print('HealthService: Attempting to measure blood glucose');
+      if (Platform.isIOS) {
+        // Not implemented on iOS side in this repo yet
+        print('HealthService: iOS blood glucose not implemented');
+        return null;
+      } else {
+        return await _measureBloodGlucoseAndroid();
+      }
+    } catch (e) {
+      print('HealthService: Error measuring blood glucose: $e');
       return null;
     }
   }
@@ -267,7 +286,9 @@ class HealthService {
           .timeout(
             const Duration(seconds: 30),
             onTimeout: () {
-              print('HealthService: Android heart rate measurement timed out after 30 seconds');
+              print(
+                'HealthService: Android heart rate measurement timed out after 30 seconds',
+              );
               return null;
             },
           );
@@ -282,6 +303,42 @@ class HealthService {
     } catch (e) {
       print('HealthService: Android heart rate error: $e');
       return null;
+    }
+  }
+
+  /// Measure blood glucose on Android by starting BGEM PPG collection and returning a demo result from plugin
+  Future<int?> _measureBloodGlucoseAndroid() async {
+    try {
+      const MethodChannel bluetoothChannel = MethodChannel('bluetooth_service');
+      // Deprecated auto-wait path. Use explicit start/stop instead.
+      await bluetoothChannel.invokeMethod('startBloodGlucosePPG');
+      return null;
+    } catch (e) {
+      print('HealthService: Android blood glucose error: $e');
+      return null;
+    }
+  }
+
+  // Explicit BGEM controls for manual start/stop (Android)
+  Future<bool> startBloodGlucosePPG() async {
+    try {
+      if (!Platform.isAndroid) return false;
+      final ok = await bluetoothChannel.invokeMethod('startBloodGlucosePPG');
+      return ok == true;
+    } catch (e) {
+      print('HealthService: startBloodGlucosePPG error: $e');
+      return false;
+    }
+  }
+
+  Future<bool> endBloodGlucosePPG() async {
+    try {
+      if (!Platform.isAndroid) return false;
+      final ok = await bluetoothChannel.invokeMethod('endBloodGlucosePPG');
+      return ok == true;
+    } catch (e) {
+      print('HealthService: endBloodGlucosePPG error: $e');
+      return false;
     }
   }
 

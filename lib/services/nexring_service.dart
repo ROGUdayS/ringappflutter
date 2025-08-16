@@ -160,6 +160,22 @@ class NexRingService {
           case 'heartRate':
             _handleHeartRateUpdate(event);
             break;
+          case 'bgemPpg':
+            _deviceEventController.add({
+              'type': 'bgemPpg',
+              'ppg': (event['ppg'] as List?)?.cast<int>(),
+              'timestamp':
+                  event['timestamp'] ?? DateTime.now().millisecondsSinceEpoch,
+            });
+            break;
+          case 'bgemStatus':
+            _deviceEventController.add({
+              'type': 'bgemStatus',
+              'worn': event['worn'],
+              'adjusting': event['adjusting'],
+              'timestamp': DateTime.now().millisecondsSinceEpoch,
+            });
+            break;
         }
       }
     });

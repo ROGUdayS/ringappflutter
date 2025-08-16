@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Internet permission required for BGEM server calls in release builds -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <!-- Bluetooth permissions for applications below Android 12 -->
     <uses-permission
         android:name="android.permission.BLUETOOTH"

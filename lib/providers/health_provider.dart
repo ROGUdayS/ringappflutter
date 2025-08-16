@@ -23,6 +23,12 @@ class HealthProvider extends ChangeNotifier {
   bool _isMeasuringSpO2 = false;
   List<SpO2Reading> _spo2History = [];
 
+  // Blood glucose data
+  int? _latestBloodGlucose; // mg/dL
+  DateTime? _bloodGlucoseTimestamp;
+  bool _isMeasuringBloodGlucose = false;
+  List<BloodGlucoseReading> _bloodGlucoseHistory = [];
+
   // Heart rate data
   int? _latestHeartRate;
   DateTime? _heartRateTimestamp;
@@ -36,7 +42,7 @@ class HealthProvider extends ChangeNotifier {
   // Connection state
   bool _isConnected = false;
   bool _isCharging = false;
-  
+
   // Measurement progress
   String? _measurementStatus;
 
@@ -50,6 +56,11 @@ class HealthProvider extends ChangeNotifier {
   DateTime? get spo2Timestamp => _spo2Timestamp;
   bool get isMeasuringSpO2 => _isMeasuringSpO2;
   List<SpO2Reading> get spo2History => _spo2History;
+
+  int? get latestBloodGlucose => _latestBloodGlucose;
+  DateTime? get bloodGlucoseTimestamp => _bloodGlucoseTimestamp;
+  bool get isMeasuringBloodGlucose => _isMeasuringBloodGlucose;
+  List<BloodGlucoseReading> get bloodGlucoseHistory => _bloodGlucoseHistory;
 
   int? get latestHeartRate => _latestHeartRate;
   DateTime? get heartRateTimestamp => _heartRateTimestamp;
@@ -90,6 +101,7 @@ class HealthProvider extends ChangeNotifier {
     await _loadTemperatureHistory();
     await _loadSpO2History();
     await _loadHeartRateHistory();
+    await _loadBloodGlucoseHistory();
     await _loadLatestReadings();
   }
 
@@ -117,6 +129,12 @@ class HealthProvider extends ChangeNotifier {
       final hr = latestReadings['heartRate'] as HeartRateReading;
       _latestHeartRate = hr.heartRate;
       _heartRateTimestamp = hr.timestamp;
+    }
+
+    if (latestReadings['bloodGlucose'] != null) {
+      final bg = latestReadings['bloodGlucose'] as BloodGlucoseReading;
+      _latestBloodGlucose = bg.glucoseMgPerDl;
+      _bloodGlucoseTimestamp = bg.timestamp;
     }
 
     notifyListeners();
@@ -366,6 +384,96 @@ class HealthProvider extends ChangeNotifier {
     }
   }
 
+  /// Handle BGEM PPG stream events to compute/display glucose (placeholder: show raw sample count)
+  int? _bgemStartMs;
+  // Aggregate raw packets into 1-second frames of 100 samples
+  final List<int> _bgemFrameBuffer = [];
+  int? _bgemFrameTsMs;
+  void handleBgemPpgEvent(Map<String, dynamic> event) {
+    final ppg = (event['ppg'] as List?)?.cast<int>() ?? [];
+    final ts = (event['timestamp'] as num?)?.toInt();
+    if (_bgemStartMs == null && ts != null) {
+      _bgemStartMs = ts;
+    }
+    // Accumulate into frame buffer
+    _bgemBufferedPpg.addAll(ppg);
+    if (_bgemFrameTsMs == null) {
+      // Align to the beginning of the current second
+      _bgemFrameTsMs = ts != null
+          ? (ts ~/ 1000) * 1000
+          : DateTime.now().millisecondsSinceEpoch;
+    }
+    _bgemFrameBuffer.addAll(ppg);
+    // Build 1-second frames of 100 samples (100Hz)
+    while (_bgemFrameBuffer.length >= 100 && _bgemFrameTsMs != null) {
+      final frame = List<int>.from(_bgemFrameBuffer.getRange(0, 100));
+      _bgemPackets.add({'ppg': frame, 'timestamp': _bgemFrameTsMs!});
+      _bgemFrameBuffer.removeRange(0, 100);
+      _bgemFrameTsMs = _bgemFrameTsMs! + 1000;
+    }
+    // For user feedback
+    _measurementStatus = 'Collecting PPG... (${_bgemPackets.length}s)';
+    notifyListeners();
+  }
+
+  /// Handle BGEM status (worn/adjusting)
+  void handleBgemStatusEvent(Map<String, dynamic> event) {
+    final worn = event['worn'] == true;
+    final adjusting = event['adjusting'] == true;
+    _measurementStatus = worn
+        ? (adjusting ? 'Adjusting sensor brightness...' : 'Collecting PPG...')
+        : 'Please wear the ring properly';
+    notifyListeners();
+  }
+
+  // BGEM buffer and upload helpers
+  final List<int> _bgemBufferedPpg = [];
+  final List<Map<String, dynamic>> _bgemPackets = [];
+
+  void clearBgemBuffer() {
+    _bgemBufferedPpg.clear();
+    _bgemPackets.clear();
+    _bgemStartMs = null;
+    _bgemFrameBuffer.clear();
+    _bgemFrameTsMs = null;
+  }
+
+  List<int> takeBgemBufferSnapshot() => List<int>.from(_bgemBufferedPpg);
+
+  List<Map<String, dynamic>> takeBgemPacketsSnapshot() => _bgemPackets
+      .map(
+        (e) => {
+          'ppg': (e['ppg'] as List).cast<int>(),
+          'timestamp': (e['timestamp'] as num).toInt(),
+        },
+      )
+      .toList();
+
+  int? getBgemStartMs() => _bgemStartMs;
+
+  void endBloodGlucoseCapture() {
+    _isMeasuringBloodGlucose = false;
+    notifyListeners();
+  }
+
+  int getBgemPacketCount() => _bgemPackets.length;
+
+  Future<void> saveBloodGlucoseResult(int value) async {
+    _latestBloodGlucose = value;
+    _bloodGlucoseTimestamp = DateTime.now();
+    final reading = BloodGlucoseReading(
+      glucoseMgPerDl: value,
+      timestamp: _bloodGlucoseTimestamp!,
+      userId: _getCurrentUserId(),
+    );
+    _bloodGlucoseHistory.insert(0, reading);
+    if (_bloodGlucoseHistory.length > 10) {
+      _bloodGlucoseHistory = _bloodGlucoseHistory.take(10).toList();
+    }
+    await _storageService.saveBloodGlucoseReading(reading);
+    notifyListeners();
+  }
+
   /// Measure heart rate from the connected device
   Future<void> measureHeartRate() async {
     final blockReason = getHealthMeasurementBlockReason();
@@ -382,9 +490,10 @@ class HealthProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      _measurementStatus = "Measuring heart rate - please keep still (30 seconds)";
+      _measurementStatus =
+          "Measuring heart rate - please keep still (30 seconds)";
       notifyListeners();
-      
+
       final heartRate = await _healthService.measureHeartRate().timeout(
         const Duration(seconds: 30),
         onTimeout: () {
@@ -446,6 +555,47 @@ class HealthProvider extends ChangeNotifier {
         });
       }
       notifyListeners();
+    }
+  }
+
+  /// Measure blood glucose using BGEM flow (Android only in this project)
+  Future<void> measureBloodGlucose() async {
+    final blockReason = getHealthMeasurementBlockReason();
+    if (blockReason != null) {
+      print('HealthProvider: Cannot measure blood glucose - $blockReason');
+      return;
+    }
+
+    final userId = _getCurrentUserId();
+    _isMeasuringBloodGlucose = true;
+    _measurementStatus = "Measuring blood glucose - please keep still";
+    notifyListeners();
+
+    try {
+      final glucose = await _healthService.measureBloodGlucose();
+
+      if (glucose != null) {
+        _latestBloodGlucose = glucose;
+        _bloodGlucoseTimestamp = DateTime.now();
+        _measurementStatus = "Blood glucose measurement completed!";
+
+        final reading = BloodGlucoseReading(
+          glucoseMgPerDl: glucose,
+          timestamp: _bloodGlucoseTimestamp!,
+          userId: userId,
+        );
+
+        _bloodGlucoseHistory.insert(0, reading);
+        if (_bloodGlucoseHistory.length > 10) {
+          _bloodGlucoseHistory = _bloodGlucoseHistory.take(10).toList();
+        }
+        await _storageService.saveBloodGlucoseReading(reading);
+        notifyListeners();
+      }
+    } catch (e) {
+      print('HealthProvider: Error measuring blood glucose: $e');
+    } finally {
+      // Keep measuring state; will be cleared on manual stop or when a reading/event finalizes
     }
   }
 
@@ -621,6 +771,28 @@ class HealthProvider extends ChangeNotifier {
     }
   }
 
+  Future<void> _loadBloodGlucoseHistory() async {
+    if (_currentUserId == null) return;
+
+    try {
+      print(
+        'HealthProvider: Loading blood glucose history from storage for user: $_currentUserId',
+      );
+      _bloodGlucoseHistory = await _storageService.getBloodGlucoseReadings(
+        _currentUserId!,
+        limit: 50,
+      );
+      print(
+        'HealthProvider: Loaded ${_bloodGlucoseHistory.length} blood glucose readings from storage',
+      );
+      notifyListeners();
+    } catch (e) {
+      print('HealthProvider: Error loading blood glucose history: $e');
+      _bloodGlucoseHistory = [];
+      notifyListeners();
+    }
+  }
+
   Future<void> _saveTemperatureHistory() async {
     if (_currentUserId == null) return;
 
@@ -788,7 +960,8 @@ class HealthProvider extends ChangeNotifier {
         !_isCharging &&
         !_isMeasuringHeartRate &&
         !_isMeasuringTemperature &&
-        !_isMeasuringSpO2;
+        !_isMeasuringSpO2 &&
+        !_isMeasuringBloodGlucose;
   }
 
   /// Get the reason why health measurements are not allowed

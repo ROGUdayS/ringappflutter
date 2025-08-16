@@ -15,6 +15,7 @@ import 'device_management_screen.dart';
 import 'temperature_test_screen.dart';
 import 'spo2_test_screen.dart';
 import 'heart_rate_test_screen.dart';
+import 'blood_glucose_test_screen.dart';
 import 'health_history_screen.dart';
 import 'user_profile_screen.dart';
 import 'workout_screen.dart';
@@ -1140,6 +1141,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
             const SizedBox(width: 12),
             Expanded(
               child: _buildHealthActionCard(
+                'Blood Glucose',
+                'Check BG (mg/dL)',
+                Icons.bloodtype,
+                () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => const BloodGlucoseTestScreen(),
+                    ),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _buildHealthActionCard(
                 'Sleep Data',
                 'View sleep analytics',
                 Icons.bedtime,
@@ -1679,8 +1696,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final color = _getBatteryColor(batteryLevel, isCharging ? 1 : 0);
     final batteryWidth = 20.0;
     final batteryHeight = 10.0;
-    final fillWidth =
-        math.max(0.0, (batteryLevel / 100.0) * (batteryWidth - 2)); // Account for border
+    final fillWidth = math.max(
+      0.0,
+      (batteryLevel / 100.0) * (batteryWidth - 2),
+    ); // Account for border
 
     return Container(
       width: batteryWidth,
