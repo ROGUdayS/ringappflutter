@@ -892,6 +892,47 @@ class BluetoothService {
     }
   }
 
+  /// SDK Connection Workflow Methods
+  /// Perform timestamp sync (required after every connection per SDK docs)
+  Future<bool> performTimestampSync() async {
+    try {
+      print('BluetoothService: Performing timestamp sync...');
+      if (Platform.isAndroid) {
+        final result = await _channel.invokeMethod('timestampSync');
+        final success = result ?? false;
+        print('BluetoothService: Timestamp sync result: $success');
+        return success;
+      } else if (Platform.isIOS) {
+        // iOS timestamp sync through NexRingService
+        return await _nexRingService.performTimestampSync();
+      }
+      return false;
+    } catch (e) {
+      print('BluetoothService: Error performing timestamp sync: $e');
+      return false;
+    }
+  }
+
+  /// Setup automatic data sync after connection (per SDK requirements)
+  Future<bool> setupAutomaticDataSync() async {
+    try {
+      print('BluetoothService: Setting up automatic data sync...');
+      if (Platform.isAndroid) {
+        final result = await _channel.invokeMethod('setupAutomaticDataSync');
+        final success = result ?? false;
+        print('BluetoothService: Automatic data sync setup result: $success');
+        return success;
+      } else if (Platform.isIOS) {
+        // iOS automatic sync setup
+        return await _nexRingService.setupAutomaticDataSync();
+      }
+      return false;
+    } catch (e) {
+      print('BluetoothService: Error setting up automatic data sync: $e');
+      return false;
+    }
+  }
+
   /// Dispose resources
   void dispose() {
     _bluetoothStateController.close();

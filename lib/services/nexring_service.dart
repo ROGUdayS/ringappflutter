@@ -952,6 +952,40 @@ class NexRingService {
     }
   }
 
+  /// Perform timestamp sync (required after connection per SDK docs)
+  Future<bool> performTimestampSync() async {
+    try {
+      print('NexRingService: Performing timestamp sync...');
+      if (Platform.isIOS) {
+        final result = await _channel.invokeMethod('timestampSync');
+        final success = result == true;
+        print('NexRingService: Timestamp sync result: $success');
+        return success;
+      }
+      return false;
+    } catch (e) {
+      print('NexRingService: Error performing timestamp sync: $e');
+      return false;
+    }
+  }
+
+  /// Setup automatic data sync after connection (per SDK requirements)
+  Future<bool> setupAutomaticDataSync() async {
+    try {
+      print('NexRingService: Setting up automatic data sync...');
+      if (Platform.isIOS) {
+        final result = await _channel.invokeMethod('setupAutomaticDataSync');
+        final success = result == true;
+        print('NexRingService: Automatic data sync setup result: $success');
+        return success;
+      }
+      return false;
+    } catch (e) {
+      print('NexRingService: Error setting up automatic data sync: $e');
+      return false;
+    }
+  }
+
   /// Dispose resources
   void dispose() {
     _scanResultsController.close();

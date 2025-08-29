@@ -446,6 +446,9 @@ class BluetoothProvider extends ChangeNotifier {
                   print(
                     'BluetoothProvider: Ring service registration completed',
                   );
+                  
+                  // After successful ring service registration, perform SDK-required initialization
+                  await _performPostConnectionSetup();
                 } catch (e) {
                   print(
                     'BluetoothProvider: Ring service registration failed: $e',
@@ -523,6 +526,9 @@ class BluetoothProvider extends ChangeNotifier {
 
               // Ensure ring service is registered before getting device info
               await _bluetoothService.ensureRingServiceRegistered();
+              
+              // After successful ring service registration, perform SDK-required initialization
+              await _performPostConnectionSetup();
 
               // Wait a bit more for ring service registration to complete
               await Future.delayed(const Duration(seconds: 1));
@@ -786,6 +792,9 @@ class BluetoothProvider extends ChangeNotifier {
       try {
         await _bluetoothService.ensureRingServiceRegistered();
         print('BluetoothProvider: Ring service registration successful');
+        
+        // After successful ring service registration, perform SDK-required initialization
+        await _performPostConnectionSetup();
       } catch (e) {
         print('BluetoothProvider: Ring service registration failed: $e');
         // Don't fail the connection for this, we can retry later
@@ -1347,6 +1356,42 @@ class BluetoothProvider extends ChangeNotifier {
       print('BluetoothProvider: Error setting measurement duration: $e');
       return false;
     }
+  }
+
+  /// Perform SDK-required setup after successful ring service registration
+  Future<void> _performPostConnectionSetup() async {
+    print('BluetoothProvider: Performing post-connection SDK setup...');
+    
+    // Step 1: Timestamp sync (required after every connection per SDK docs)
+    try {
+      print('BluetoothProvider: Starting timestamp sync...');
+      final timestampSyncSuccess = await _bluetoothService.performTimestampSync();
+      if (timestampSyncSuccess) {
+        print('BluetoothProvider: Timestamp sync completed successfully');
+      } else {
+        print('BluetoothProvider: Timestamp sync failed, but continuing...');
+      }
+    } catch (e) {
+      print('BluetoothProvider: Error during timestamp sync: $e');
+      // Don't fail the connection for this, continue with setup
+    }
+
+    // Step 2: Setup automatic data sync (required for auto sync per SDK docs)
+    try {
+      print('BluetoothProvider: Setting up automatic data sync...');
+      final autoSyncSetupSuccess = await _bluetoothService.setupAutomaticDataSync();
+      if (autoSyncSetupSuccess) {
+        print('BluetoothProvider: Automatic data sync setup completed successfully');
+        print('BluetoothProvider: Device should now sync automatically after this');
+      } else {
+        print('BluetoothProvider: Automatic data sync setup failed');
+      }
+    } catch (e) {
+      print('BluetoothProvider: Error setting up automatic data sync: $e');
+      // Don't fail the connection for this
+    }
+
+    print('BluetoothProvider: Post-connection SDK setup completed');
   }
 
   @override
