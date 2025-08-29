@@ -22,6 +22,7 @@ Documentation/SDK_Function_Analysis_Report.md
 .cursor/rules/flutter-ring-app-rules.mdc
 .github/instructions/developemnt-instructions.instructions.md
 
+.vscode
 
 # IntelliJ related
 *.iml

@@ -5073,15 +5073,20 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                 return
             }
             
+            // Add safety flag to prevent duplicate result calls
+            var resultSent = false
+            
             // Try direct timestamp sync first (sometimes works without authentication)
             println("BluetoothPlugin: Attempting direct timestamp sync...")
             tryDirectTimestampSync { directSyncSuccess ->
-                if (directSyncSuccess) {
+                if (directSyncSuccess && !resultSent) {
+                    resultSent = true
                     println("BluetoothPlugin: Direct timestamp sync successful")
                     result.success(true)
-                } else {
+                } else if (!resultSent) {
                     println("BluetoothPlugin: Direct sync failed, trying with OEM authentication...")
-                    performTimestampSyncWithAuth(result)
+                    // Don't pass the result here to avoid duplicate calls
+                    performTimestampSyncWithAuth()
                 }
             }
             
@@ -5123,7 +5128,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
         }
     }
     
-    private fun performTimestampSyncWithAuth(result: Result) {
+    private fun performTimestampSyncWithAuth() {
         try {
             // Set up timeout handler for the entire auth process
             val authTimeoutHandler = Handler(Looper.getMainLooper())
@@ -5134,7 +5139,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                     authCompleted = true
                     println("BluetoothPlugin: OEM authentication process timed out, proceeding without auth...")
                     // Still try timestamp sync even if auth fails
-                    performTimestampSyncFallback(result)
+                    performTimestampSyncFallback()
                 }
             }
             
@@ -5151,7 +5156,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                     authCompleted = true
                     authTimeoutHandler.removeCallbacks(authTimeoutRunnable)
                     println("BluetoothPlugin: Device already authenticated, proceeding with timestamp sync...")
-                    performTimestampSync(result)
+                    performTimestampSync()
                 } else {
                     println("BluetoothPlugin: Device not authenticated, attempting authentication...")
                     NexRingManager.get().securityApi().authenticateOem { authResult ->
@@ -5164,27 +5169,27 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                         when (authResult) {
                             0 -> {  // OEM_AUTHENTICATION_SUCCESS
                                 println("BluetoothPlugin: OEM authentication successful")
-                                performTimestampSync(result)
+                                performTimestampSync()
                             }
                             1 -> {  // Common error code 1 - retry with fallback
                                 println("BluetoothPlugin: OEM authentication error 1 - trying fallback")
-                                performTimestampSyncFallback(result)
+                                performTimestampSyncFallback()
                             }
                             2 -> {  // OEM_AUTHENTICATION_FAILED_FOR_CHECK_R2
                                 println("BluetoothPlugin: OEM authentication failed - CHECK_R2")
-                                performTimestampSyncFallback(result)
+                                performTimestampSyncFallback()
                             }
                             3 -> {  // OEM_AUTHENTICATION_FAILED_FOR_DECRYPT
                                 println("BluetoothPlugin: OEM authentication failed - DECRYPT")
-                                performTimestampSyncFallback(result)
+                                performTimestampSyncFallback()
                             }
                             4 -> {  // OEM_AUTHENTICATION_FAILED_FOR_SN_NULL
                                 println("BluetoothPlugin: OEM authentication failed - SN_NULL")
-                                performTimestampSyncFallback(result)
+                                performTimestampSyncFallback()
                             }
                             else -> {
                                 println("BluetoothPlugin: OEM authentication unknown error: $authResult")
-                                performTimestampSyncFallback(result)
+                                performTimestampSyncFallback()
                             }
                         }
                     }
@@ -5193,11 +5198,11 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             
         } catch (e: Exception) {
             println("BluetoothPlugin: Exception in auth timestamp sync: ${e.message}")
-            performTimestampSyncFallback(result)
+            performTimestampSyncFallback()
         }
     }
     
-    private fun performTimestampSyncFallback(result: Result) {
+    private fun performTimestampSyncFallback() {
         println("BluetoothPlugin: Using fallback timestamp sync (without strict auth requirement)")
         try {
             val currentTimestamp = System.currentTimeMillis()
@@ -5211,10 +5216,9 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                     println("BluetoothPlugin: Fallback timestamp sync result: $syncResult")
                     
                     if (syncResult == 0) {
-                        result.success(true)
+                        println("BluetoothPlugin: Fallback timestamp sync successful")
                     } else {
                         println("BluetoothPlugin: Fallback timestamp sync failed, but continuing...")
-                        result.success(false) // Return false instead of error to allow continuation
                     }
                 }
                 
@@ -5222,20 +5226,17 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                 Handler(Looper.getMainLooper()).postDelayed({
                     if (!callbackReceived) {
                         println("BluetoothPlugin: Fallback timestamp sync timeout")
-                        result.success(false)
                     }
                 }, 10000) // 10 second timeout for fallback
             } else {
                 println("BluetoothPlugin: SettingsApi not available for fallback sync")
-                result.success(false)
             }
         } catch (e: Exception) {
             println("BluetoothPlugin: Exception in fallback timestamp sync: ${e.message}")
-            result.success(false)
         }
     }
     
-    private fun performTimestampSync(result: Result) {
+    private fun performTimestampSync() {
         try {
             // Get current timestamp
             val currentTimestamp = System.currentTimeMillis()
@@ -5262,12 +5263,10 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                     
                     if (syncResult == 0) {
                         println("BluetoothPlugin: Timestamp sync successful")
-                        result.success(true)
                     } else {
                         println("BluetoothPlugin: Timestamp sync failed with code: $syncResult")
                         // Don't fail the entire operation, just log the error
                         println("BluetoothPlugin: Timestamp sync failed but continuing...")
-                        result.success(false) // Return false instead of error
                     }
                 }
                 println("BluetoothPlugin: SDK timestampSync method called successfully, waiting for callback...")
@@ -5277,18 +5276,15 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                     if (!callbackReceived) {
                         println("BluetoothPlugin: Timestamp sync callback timeout - no response from SDK")
                         println("BluetoothPlugin: This might indicate the device doesn't support timestamp sync")
-                        result.success(false) // Return false instead of error
                     }
                 }, 3000) // 3 second timeout (shorter than demo)
             } catch (e: Exception) {
                 println("BluetoothPlugin: Exception during timestamp sync: ${e.message}")
                 e.printStackTrace()
-                result.error("TIMESTAMP_SYNC_ERROR", "Exception during timestamp sync", e.message)
             }
             
         } catch (e: Exception) {
             println("BluetoothPlugin: Error in performTimestampSync: ${e.message}")
-            result.error("TIMESTAMP_SYNC_ERROR", "Failed to perform timestamp sync", e.message)
         }
     }
     
