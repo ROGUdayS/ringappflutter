@@ -19,6 +19,7 @@ import 'blood_glucose_test_screen.dart';
 import 'health_history_screen.dart';
 import 'user_profile_screen.dart';
 import 'workout_screen.dart';
+import '../widgets/connection_status_widget.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -703,10 +704,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
       return Consumer<BluetoothProvider>(
         builder: (context, bluetoothProvider, child) {
           final isConnected = bluetoothProvider.isConnected;
+          final isConnecting = bluetoothProvider.isConnecting;
           final deviceName =
               bluetoothProvider.connectedDeviceName ?? 'Smart Ring One';
           final batteryLevel = bluetoothProvider.connectedDeviceBattery ?? 85;
           final lastSync = bluetoothProvider.getTimeSinceLastSync();
+          final connectionProgress = bluetoothProvider.currentConnectionProgress;
 
           return Container(
             padding: const EdgeInsets.all(16),
@@ -741,19 +744,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           color: Colors.white,
                         ),
                       ),
-                      Text(
-                        isConnected ? 'Connected' : 'Not connected',
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: isConnected ? Colors.green : Colors.grey,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                      Text(
-                        isConnected
-                            ? 'Last synced: $lastSync'
-                            : 'Tap to connect',
-                        style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                      ConnectionStatusWidget(
+                        bluetoothProvider: bluetoothProvider,
                       ),
                     ],
                   ),

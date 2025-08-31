@@ -3143,10 +3143,10 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
             heartRateTimeoutRunnable = Runnable {
                 println("BluetoothPlugin: Heart rate timeout runnable triggered - checking state...")
                 if (isMeasuringHeartRate && pendingHeartRateResult != null) {
-                    println("BluetoothPlugin: Heart rate measurement timed out after 25 seconds, resetting flag")
+                    println("BluetoothPlugin: Heart rate measurement timed out after 20 seconds, resetting flag")
                     
                     // Provide more informative timeout message
-                    pendingHeartRateResult?.error("TIMEOUT", "Heart rate measurement timed out after 25 seconds. Please ensure the device is properly positioned and try again.", null)
+                    pendingHeartRateResult?.error("TIMEOUT", "Heart rate measurement timed out after 20 seconds. Please ensure the device is properly positioned and try again.", null)
                     pendingHeartRateResult = null
                     isMeasuringHeartRate = false
                     heartRateTimeoutRunnable = null
@@ -3183,7 +3183,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                     println("BluetoothPlugin: Heart rate timeout runnable called but measurement not active")
                 }
             }
-            mainHandler.postDelayed(heartRateTimeoutRunnable!!, 25000) // 25 second timeout
+            mainHandler.postDelayed(heartRateTimeoutRunnable!!, 20000) // 20 second timeout
 
             // Ensure we have a clean state before starting
             println("BluetoothPlugin: Setting up PPG listener for heart rate measurement...")
@@ -3211,7 +3211,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                             println("BluetoothPlugin: Enhanced PPG start result: $result")
                         },
                         { sensorValues ->
-                            println("BluetoothPlugin: Enhanced PPG sensor values received: ${sensorValues.size} values")
+                            println("BluetoothPlugin: Enhanced PPG sensor values received: ${sensorValues.size} values: ${sensorValues.contentToString()}")
                             // Process the enhanced PPG data for heart rate calculation
                             processEnhancedPPGDataForHeartRate(sensorValues)
                         },
@@ -3469,10 +3469,13 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                 
                 println("BluetoothPlugin: HR PPG buffer size: ${heartRatePPGBuffer.size}, elapsed: ${elapsedTime}ms")
                 
-                // Process data after collecting for 8-10 seconds (at 25Hz, expect ~200-250 samples)
-                if (elapsedTime >= 8000 && heartRatePPGBuffer.size >= 150) {
+                // Process data after collecting for 15 seconds (at actual ~4Hz data rate, expect ~60+ samples)
+                // Note: Despite PPG_SPS_25 setting, actual data comes at ~4Hz (4 samples per second)
+                if (elapsedTime >= 15000 && heartRatePPGBuffer.size >= 50) {
+                    println("BluetoothPlugin: Starting heart rate calculation with ${heartRatePPGBuffer.size} samples over ${elapsedTime}ms")
                     val calculatedHeartRate = calculateHeartRateFromPPG(heartRatePPGBuffer)
                     
+                    println("BluetoothPlugin: Heart rate calculation result: $calculatedHeartRate BPM")
                     if (calculatedHeartRate > 0) {
                         println("BluetoothPlugin: Enhanced PPG calculated heart rate: $calculatedHeartRate BPM")
                         
@@ -3515,34 +3518,43 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
     
     private fun calculateHeartRateFromPPG(ppgData: List<Int>): Int {
         try {
-            if (ppgData.size < 150) {
-                println("BluetoothPlugin: Insufficient PPG data: ${ppgData.size} samples")
+            if (ppgData.size < 30) {
+                println("BluetoothPlugin: Insufficient PPG data: ${ppgData.size} samples (need at least 30)")
                 return 0
             }
+            
+            println("BluetoothPlugin: Calculating heart rate from ${ppgData.size} PPG samples")
+            println("BluetoothPlugin: PPG data range: ${ppgData.minOrNull()} to ${ppgData.maxOrNull()}")
             
             // Enhanced PPG signal processing
             val filteredData = applyBandpassFilter(ppgData)
             val normalizedData = normalizeSignal(filteredData)
             val peaks = detectPeaksAdvanced(normalizedData)
             
-            if (peaks.size < 4) {
-                println("BluetoothPlugin: Not enough valid peaks detected: ${peaks.size}")
+            println("BluetoothPlugin: Detected ${peaks.size} peaks in PPG data")
+            
+            if (peaks.size < 3) {
+                println("BluetoothPlugin: Not enough valid peaks detected: ${peaks.size} (need at least 3)")
                 return 0
             }
             
             // Calculate heart rate from peak intervals
+            // Actual effective sampling rate is ~4Hz (4 samples per second)
+            val effectiveSampleRate = 4.0
             val intervals = mutableListOf<Double>()
+            
             for (i in 1 until peaks.size) {
                 val interval = (peaks[i] - peaks[i-1]).toDouble()
                 // Filter out unrealistic intervals (30-200 BPM range)
-                val bpm = 25.0 * 60.0 / interval
+                val bpm = effectiveSampleRate * 60.0 / interval
+                println("BluetoothPlugin: Peak interval: $interval samples, BPM: $bpm")
                 if (bpm in 30.0..200.0) {
                     intervals.add(interval)
                 }
             }
             
             if (intervals.isEmpty()) {
-                println("BluetoothPlugin: No valid intervals found")
+                println("BluetoothPlugin: No valid intervals found after filtering")
                 return 0
             }
             
@@ -3554,7 +3566,7 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
                 sortedIntervals[sortedIntervals.size/2]
             }
             
-            val heartRate = (25.0 * 60.0 / medianInterval).toInt()
+            val heartRate = (effectiveSampleRate * 60.0 / medianInterval).toInt()
             
             println("BluetoothPlugin: Advanced PPG - Peaks: ${peaks.size}, Valid intervals: ${intervals.size}, Median interval: $medianInterval, HR: $heartRate")
             
@@ -3603,22 +3615,27 @@ class BluetoothPlugin : FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
     
     private fun detectPeaksAdvanced(data: List<Double>): List<Int> {
         val peaks = mutableListOf<Int>()
-        val minPeakDistance = 12 // Minimum 0.5 seconds between peaks at 25Hz
-        val threshold = 0.3 // Threshold for normalized data
+        val minPeakDistance = 2 // Minimum 0.5 seconds between peaks at 4Hz effective rate
+        val threshold = 0.2 // Lower threshold for normalized data
+        
+        println("BluetoothPlugin: Peak detection on ${data.size} samples")
+        println("BluetoothPlugin: Data range: ${data.minOrNull()} to ${data.maxOrNull()}")
         
         for (i in 1 until data.size - 1) {
             if (data[i] > data[i-1] && data[i] > data[i+1] && data[i] > threshold) {
                 // Check minimum distance from last peak
                 if (peaks.isEmpty() || i - peaks.last() >= minPeakDistance) {
                     // Additional validation: check if it's a significant peak
-                    val localMax = data.subList(maxOf(0, i-5), minOf(data.size, i+6)).maxOrNull() ?: 0.0
-                    if (data[i] >= localMax * 0.8) { // Must be at least 80% of local maximum
+                    val localMax = data.subList(maxOf(0, i-3), minOf(data.size, i+4)).maxOrNull() ?: 0.0
+                    if (data[i] >= localMax * 0.7) { // Must be at least 70% of local maximum
                         peaks.add(i)
+                        println("BluetoothPlugin: Peak found at index $i, value: ${data[i]}")
                     }
                 }
             }
         }
         
+        println("BluetoothPlugin: Peak detection - Found ${peaks.size} peaks: $peaks")
         return peaks
     }
     

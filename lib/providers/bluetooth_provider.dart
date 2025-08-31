@@ -20,6 +20,11 @@ class BluetoothProvider extends ChangeNotifier {
   int _connectedDeviceBattery = 0;
   DateTime? _lastSyncTime;
 
+  // Enhanced connection progress state
+  ConnectionProgress? _currentConnectionProgress;
+  String? _connectionError;
+  bool _connectionCancelled = false;
+
   // Device information
   String? _deviceFirmwareVersion;
   int? _deviceColor;
@@ -55,6 +60,13 @@ class BluetoothProvider extends ChangeNotifier {
   List<BluetoothDevice> get discoveredDevices => _discoveredDevices;
   bool get isDeviceBound => _isDeviceBound;
   String? get boundDeviceId => _boundDeviceId;
+
+  // Enhanced connection progress getters
+  ConnectionProgress? get currentConnectionProgress => _currentConnectionProgress;
+  String? get connectionError => _connectionError;
+  bool get connectionCancelled => _connectionCancelled;
+  Stream<ConnectionProgress> get connectionProgressStream => _bluetoothService.connectionProgressStream;
+  Stream<ConnectionEvent> get connectionEventStream => _bluetoothService.detailedConnectionEventStream;
 
   // Device info getters
   String? get deviceFirmwareVersion => _deviceFirmwareVersion;
@@ -130,29 +142,58 @@ class BluetoothProvider extends ChangeNotifier {
       notifyListeners();
     });
 
-    // Listen to connection events for custom states
+    // Listen to connection progress updates
+    _bluetoothService.connectionProgressStream.listen((progress) {
+      _currentConnectionProgress = progress;
+      _connectionError = progress.errorMessage;
+      
+      // Update connection state based on detailed state
+      if (progress.state == DetailedConnectionState.connected) {
+        _connectionState = ConnectionState.connected;
+      } else if (progress.state == DetailedConnectionState.failed || 
+                 progress.state == DetailedConnectionState.disconnected) {
+        _connectionState = ConnectionState.disconnected;
+      } else {
+        _connectionState = ConnectionState.connecting;
+      }
+      
+      notifyListeners();
+    });
+
+    // Listen to detailed connection events
+    _bluetoothService.detailedConnectionEventStream.listen((event) {
+      // Handle ConnectionEvent objects
+      if (event.type == 'error') {
+        _connectionError = event.data['message'] as String?;
+        notifyListeners();
+      } else if (event.type == 'deviceFound') {
+        // Handle device found events
+      } else if (event.type == 'success') {
+        // Handle success events
+      }
+    });
+
+    // Listen to connection events for custom states  
     _bluetoothService.connectionEventStream.listen((event) {
-      if (event is Map<String, dynamic>) {
-        final eventType = event['type'] as String?;
-        final state = event['state'] as String?;
+      final eventType = event['type'] as String?;
+      final state = event['state'] as String?;
 
-        if (eventType == 'connectionState' && state == 'ready_to_connect') {
+      if (eventType == 'connectionState' && state == 'ready_to_connect') {
+        print(
+          'BluetoothProvider: Received ready_to_connect state, attempting reconnection...',
+        );
+        // Automatically attempt reconnection when ready
+        _attemptReconnectInBackground();
+      } else if (eventType == 'batteryUpdate') {
+        // Handle battery updates from native platforms using standardized handler
+        _handleBatteryUpdate(event);
+
+        // Update connection status if this is our connected device
+        final deviceId = event['deviceId'] as String?;
+        if (deviceId == _connectedDeviceId) {
           print(
-            'BluetoothProvider: Received ready_to_connect state, attempting reconnection...',
+            'BluetoothProvider: Updated battery info for connected device',
           );
-          // Automatically attempt reconnection when ready
-          _attemptReconnectInBackground();
-        } else if (eventType == 'batteryUpdate') {
-          // Handle battery updates from native platforms using standardized handler
-          _handleBatteryUpdate(event);
-
-          // Update connection status if this is our connected device
-          final deviceId = event['deviceId'] as String?;
-          if (deviceId == _connectedDeviceId) {
-            print(
-              'BluetoothProvider: Updated battery info for connected device',
-            );
-          }
         }
       }
     });
@@ -715,7 +756,26 @@ class BluetoothProvider extends ChangeNotifier {
     return success;
   }
 
-  /// Connect to a specific device
+  /// Cancel current connection attempt
+  Future<bool> cancelConnection() async {
+    if (!_isInitialized) {
+      return false;
+    }
+
+    print('BluetoothProvider: Cancelling connection attempt...');
+    _connectionCancelled = true;
+    final success = await _bluetoothService.cancelConnection();
+    if (success) {
+      _connectionState = ConnectionState.disconnected;
+      _currentConnectionProgress = null;
+      _connectionError = null;
+      _connectionCancelled = false;
+      notifyListeners();
+    }
+    return success;
+  }
+
+  /// Connect to a specific device with progress tracking
   Future<bool> connectToDevice(BluetoothDevice device) async {
     if (!_isInitialized) {
       return false;
@@ -725,11 +785,17 @@ class BluetoothProvider extends ChangeNotifier {
       'BluetoothProvider: Starting connection to device: ${device.name} (${device.id})',
     );
 
+    // Reset connection state
+    _connectionCancelled = false;
+    _connectionError = null;
+    _currentConnectionProgress = null;
+
     // Set connecting state immediately
     _connectionState = ConnectionState.connecting;
     notifyListeners();
 
-    final success = await _bluetoothService.connect(device.id);
+    // Use enhanced connection method with progress tracking
+    final success = await _bluetoothService.connectWithProgress(device.id);
     if (success) {
       print(
         'BluetoothProvider: Initial connection successful, waiting for stability...',

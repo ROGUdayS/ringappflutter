@@ -497,38 +497,52 @@ class _ConnectScreenState extends State<ConnectScreen> {
     BluetoothProvider bluetoothProvider,
     BluetoothDevice device,
   ) async {
-    final success = await bluetoothProvider.connectToDevice(device);
+    // Show connection progress dialog
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => _ConnectionProgressDialog(
+        bluetoothProvider: bluetoothProvider,
+        device: device,
+        onConnectionComplete: (success) {
+          Navigator.of(dialogContext).pop();
+          
+          if (success && mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('Connected to ${device.name}'),
+                backgroundColor: const Color(0xFF4ECDC4),
+                behavior: SnackBarBehavior.floating,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+            );
 
-    if (success && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Connected to ${device.name}'),
-          backgroundColor: const Color(0xFF4ECDC4),
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-          ),
-        ),
-      );
+            // Navigate back to dashboard after successful connection
+            Future.delayed(const Duration(seconds: 1), () {
+              if (mounted) {
+                Navigator.of(context).pop();
+              }
+            });
+          } else if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('Failed to connect to ${device.name}'),
+                backgroundColor: Colors.red,
+                behavior: SnackBarBehavior.floating,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+            );
+          }
+        },
+      ),
+    );
 
-      // Navigate back to dashboard after successful connection
-      Future.delayed(const Duration(seconds: 1), () {
-        if (mounted) {
-          Navigator.of(context).pop();
-        }
-      });
-    } else if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Failed to connect to ${device.name}'),
-          backgroundColor: Colors.red,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-          ),
-        ),
-      );
-    }
+    // Start the connection process
+    await bluetoothProvider.connectToDevice(device);
   }
 
   void _showDisconnectDialog(
@@ -609,5 +623,314 @@ class _ConnectScreenState extends State<ConnectScreen> {
       default:
         return Icons.bluetooth_searching;
     }
+  }
+}
+
+class _ConnectionProgressDialog extends StatefulWidget {
+  final BluetoothProvider bluetoothProvider;
+  final BluetoothDevice device;
+  final Function(bool success) onConnectionComplete;
+
+  const _ConnectionProgressDialog({
+    required this.bluetoothProvider,
+    required this.device,
+    required this.onConnectionComplete,
+  });
+
+  @override
+  State<_ConnectionProgressDialog> createState() => _ConnectionProgressDialogState();
+}
+
+class _ConnectionProgressDialogState extends State<_ConnectionProgressDialog> {
+  ConnectionProgress? _currentProgress;
+  String? _error;
+  bool _completed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _listenToProgress();
+  }
+
+  void _listenToProgress() {
+    widget.bluetoothProvider.connectionProgressStream.listen((progress) {
+      if (mounted) {
+        setState(() {
+          _currentProgress = progress;
+          _error = progress.errorMessage;
+        });
+
+        // Check if connection completed
+        if (progress.state == DetailedConnectionState.connected && !_completed) {
+          _completed = true;
+          Future.delayed(const Duration(seconds: 1), () {
+            if (mounted) {
+              widget.onConnectionComplete(true);
+            }
+          });
+        } else if (progress.state == DetailedConnectionState.failed && !_completed) {
+          _completed = true;
+          Future.delayed(const Duration(seconds: 2), () {
+            if (mounted) {
+              widget.onConnectionComplete(false);
+            }
+          });
+        }
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: const Color(0xFF2A2A3E),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Header
+            Row(
+              children: [
+                Icon(
+                  Icons.bluetooth_connected,
+                  color: const Color(0xFF4ECDC4),
+                  size: 32,
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Connecting to Ring',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      Text(
+                        widget.device.name,
+                        style: TextStyle(
+                          color: Colors.white.withOpacity(0.7),
+                          fontSize: 14,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (_currentProgress?.canCancel == true && !_completed)
+                  IconButton(
+                    onPressed: () async {
+                      await widget.bluetoothProvider.cancelConnection();
+                      widget.onConnectionComplete(false);
+                    },
+                    icon: const Icon(Icons.close),
+                    color: Colors.white.withOpacity(0.7),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 32),
+
+            // Progress Stepper
+            if (_currentProgress != null) ...[
+              _buildProgressStepper(_currentProgress!),
+              const SizedBox(height: 24),
+            ],
+
+            // Current Step Info
+            if (_currentProgress != null) ...[
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.05),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        if (_currentProgress!.state == DetailedConnectionState.failed)
+                          const Icon(Icons.error, color: Colors.red, size: 20)
+                        else if (_currentProgress!.state == DetailedConnectionState.connected)
+                          const Icon(Icons.check_circle, color: Colors.green, size: 20)
+                        else
+                          const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF4ECDC4)),
+                            ),
+                          ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            _currentProgress!.stepName,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      _currentProgress!.description,
+                      style: TextStyle(
+                        color: Colors.white.withOpacity(0.7),
+                        fontSize: 14,
+                      ),
+                    ),
+                    if (_error != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        _error!,
+                        style: const TextStyle(
+                          color: Colors.red,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              // Progress Bar
+              LinearProgressIndicator(
+                value: _currentProgress!.progress,
+                backgroundColor: Colors.white.withOpacity(0.1),
+                valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF4ECDC4)),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Step ${_currentProgress!.currentStep} of ${_currentProgress!.totalSteps}',
+                style: TextStyle(
+                  color: Colors.white.withOpacity(0.7),
+                  fontSize: 12,
+                ),
+              ),
+            ],
+
+            // Retry button for failed connections
+            if (_currentProgress?.canRetry == true && _error != null) ...[
+              const SizedBox(height: 16),
+              ElevatedButton(
+                onPressed: () async {
+                  setState(() {
+                    _error = null;
+                    _completed = false;
+                  });
+                  await widget.bluetoothProvider.connectToDevice(widget.device);
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF4ECDC4),
+                  foregroundColor: Colors.white,
+                ),
+                child: const Text('Retry Connection'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildProgressStepper(ConnectionProgress progress) {
+    final steps = [
+      'Connecting',
+      'Authenticating', 
+      'Discovering Services',
+      'Registering Ring',
+      'Syncing Time',
+      'Setup Complete',
+    ];
+
+    return Column(
+      children: steps.asMap().entries.map((entry) {
+        final index = entry.key;
+        final stepName = entry.value;
+        final isActive = progress.currentStep - 1 == index;
+        final isCompleted = progress.currentStep - 1 > index;
+        final isFailed = progress.state == DetailedConnectionState.failed && isActive;
+
+        return Row(
+          children: [
+            // Step indicator
+            Container(
+              width: 24,
+              height: 24,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: isFailed
+                    ? Colors.red
+                    : isCompleted
+                        ? const Color(0xFF4ECDC4)
+                        : isActive
+                            ? const Color(0xFF4ECDC4).withOpacity(0.3)
+                            : Colors.white.withOpacity(0.1),
+                border: Border.all(
+                  color: isFailed
+                      ? Colors.red
+                      : isCompleted || isActive
+                          ? const Color(0xFF4ECDC4)
+                          : Colors.white.withOpacity(0.3),
+                  width: 2,
+                ),
+              ),
+              child: Icon(
+                isFailed
+                    ? Icons.close
+                    : isCompleted
+                        ? Icons.check
+                        : isActive
+                            ? Icons.radio_button_unchecked
+                            : Icons.radio_button_unchecked,
+                size: 12,
+                color: isFailed
+                    ? Colors.white
+                    : isCompleted
+                        ? Colors.white
+                        : isActive
+                            ? const Color(0xFF4ECDC4)
+                            : Colors.white.withOpacity(0.3),
+              ),
+            ),
+            const SizedBox(width: 12),
+            
+            // Step name
+            Expanded(
+              child: Text(
+                stepName,
+                style: TextStyle(
+                  color: isFailed
+                      ? Colors.red
+                      : isCompleted || isActive
+                          ? Colors.white
+                          : Colors.white.withOpacity(0.5),
+                  fontSize: 14,
+                  fontWeight: isActive ? FontWeight.w600 : FontWeight.w400,
+                ),
+              ),
+            ),
+            
+            // Connecting line (except for last step)
+            if (index < steps.length - 1)
+              Container(
+                width: 2,
+                height: 20,
+                color: isCompleted
+                    ? const Color(0xFF4ECDC4)
+                    : Colors.white.withOpacity(0.1),
+              ),
+          ],
+        );
+      }).toList(),
+    );
   }
 }
